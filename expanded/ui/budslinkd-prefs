@@ -4,7 +4,7 @@
 imports.gi.versions.Gtk = '4.0';
 imports.gi.versions.Adw = '1';
 
-const {Adw, Gdk, Gio, GLib, GObject, Gtk} = imports.gi;
+const {Adw, Gdk, Gio, GLib, Gtk} = imports.gi;
 
 const BUS = 'io.github.maniacx.BudsLink';
 const MGR_PATH = '/io/github/maniacx/BudsLink';
@@ -33,30 +33,61 @@ function addIconSearchPaths() {
         return;
     const theme = Gtk.IconTheme.get_for_display(display);
     const dataHome = GLib.get_user_data_dir();
-    const candidates = [
+    for (const dir of [
         `${dataHome}/gnome-shell/extensions/Bluetooth-Battery-Meter@maniacx.github.com/icons`,
         `${dataHome}/io.github.maniacx.BudsLink/icons`,
         '/usr/local/share/budslinkd/icons',
         '/usr/share/budslinkd/icons',
-    ];
-    for (const dir of candidates) {
+    ]) {
         if (GLib.file_test(dir, GLib.FileTest.IS_DIR))
             theme.add_search_path(dir);
     }
 }
 
+function findArtworkPath(iconName) {
+    if (!iconName)
+        return null;
+    const dataHome = GLib.get_user_data_dir();
+    const dirs = [
+        `${dataHome}/gnome-shell/extensions/Bluetooth-Battery-Meter@maniacx.github.com/icons/hicolor/scalable/actions`,
+        `${dataHome}/io.github.maniacx.BudsLink/icons/hicolor/scalable/actions`,
+    ];
+    for (const dir of dirs) {
+        const png = `${dir}/bbm-art-${iconName}.png`;
+        if (GLib.file_test(png, GLib.FileTest.EXISTS))
+            return png;
+    }
+    return null;
+}
+
+function applyMinimalCss() {
+    const css = new Gtk.CssProvider();
+    css.load_from_data(`
+        .buds-hero {
+            padding-top: 8px;
+            padding-bottom: 4px;
+        }
+        .buds-bat-pill {
+            font-size: 0.92em;
+            opacity: 0.85;
+        }
+        .buds-seg-btn {
+            min-width: 28px;
+            min-height: 26px;
+            padding-left: 8px;
+            padding-right: 8px;
+        }
+    `, -1);
+    const display = Gdk.Display.get_default();
+    if (display)
+        Gtk.StyleContext.add_provider_for_display(display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+}
+
 function busCall(bus, iface, method, args = null) {
     try {
         return bus.call_sync(
-            BUS,
-            MGR_PATH,
-            iface,
-            method,
-            args,
-            null,
-            Gio.DBusCallFlags.NONE,
-            2500,
-            null
+            BUS, MGR_PATH, iface, method, args,
+            null, Gio.DBusCallFlags.NONE, 2500, null
         );
     } catch (_) {
         return null;
@@ -65,18 +96,11 @@ function busCall(bus, iface, method, args = null) {
 
 function listDevices(bus) {
     const res = busCall(bus, MGR_IFACE, 'ListDevices');
-    if (!res)
-        return [];
-    return res.recursiveUnpack()[0] ?? [];
+    return res ? (res.recursiveUnpack()[0] ?? []) : [];
 }
 
 function getExpandedInfo(bus, devPath) {
-    const res = busCall(
-        bus,
-        EXP_IFACE,
-        'GetExpandedInfo',
-        new GLib.Variant('(s)', [devPath])
-    );
+    const res = busCall(bus, EXP_IFACE, 'GetExpandedInfo', new GLib.Variant('(s)', [devPath]));
     if (!res)
         return null;
     try {
@@ -135,63 +159,40 @@ function setGesture(bus, devPath, slot, action) {
 function formatMac(mac) {
     if (!mac)
         return '';
-    if (mac.includes(':'))
-        return mac;
-    return mac.match(/.{1,2}/g)?.join(':') ?? mac;
+    return mac.includes(':') ? mac : (mac.match(/.{1,2}/g)?.join(':') ?? mac);
 }
 
-function headerSummary(cur) {
+function batteryLine(cur) {
     const parts = [];
     if (cur.dualBattery) {
         if (cur.battery1 > 0)
-            parts.push(`L ${cur.battery1}%${cur.battery1Status === 'charging' ? '⚡' : ''}`);
+            parts.push(`Left ${cur.battery1}%${cur.battery1Status === 'charging' ? ' ⚡' : ''}`);
         if (cur.battery2 > 0)
-            parts.push(`R ${cur.battery2}%${cur.battery2Status === 'charging' ? '⚡' : ''}`);
+            parts.push(`Right ${cur.battery2}%${cur.battery2Status === 'charging' ? ' ⚡' : ''}`);
         if (cur.battery3 > 0)
-            parts.push(`Case ${cur.battery3}%${cur.battery3Status === 'charging' ? '⚡' : ''}`);
+            parts.push(`Case ${cur.battery3}%${cur.battery3Status === 'charging' ? ' ⚡' : ''}`);
     } else if (cur.battery1 > 0) {
-        parts.push(`${cur.battery1}%${cur.battery1Status === 'charging' ? '⚡' : ''}`);
+        parts.push(`Battery ${cur.battery1}%${cur.battery1Status === 'charging' ? ' ⚡' : ''}`);
     }
-    if (cur.firmware)
-        parts.push(cur.firmware);
-    if (cur.mac)
-        parts.push(cur.mac);
-    return parts.join(' · ');
+    return parts.join('   ·   ');
 }
 
-function listBatterySummary(cur) {
-    const parts = [];
-    if (cur.dualBattery) {
-        if (cur.battery1 > 0)
-            parts.push(`L ${cur.battery1}%`);
-        if (cur.battery2 > 0)
-            parts.push(`R ${cur.battery2}%`);
-        if (cur.battery3 > 0)
-            parts.push(`Case ${cur.battery3}%`);
-    } else if (cur.battery1 > 0) {
-        parts.push(`${cur.battery1}%`);
-    }
-    if (cur.activeCodec)
-        parts.push(cur.activeCodec);
-    return parts.join(' · ');
-}
-
-function groupDisplayName(group) {
+function groupLabel(group) {
     switch (group) {
-        case 'left': return 'Left Earbud';
-        case 'right': return 'Right Earbud';
-        case 'case-knob': return 'Charging Case Dial';
+        case 'left': return 'Left';
+        case 'right': return 'Right';
+        case 'case-knob': return 'Case';
         case 'roller': return 'Roller';
         case 'slider': return 'Slider';
-        default: return 'Touch & Hold';
+        default: return 'Touch';
     }
 }
 
 function openCustomEqDialog(parentWin, info, onApply) {
     const dialog = new Adw.Dialog({
         title: 'Custom EQ',
-        content_width: 340,
-        content_height: 310,
+        content_width: 320,
+        content_height: 290,
     });
 
     const toolbar = new Adw.ToolbarView();
@@ -204,10 +205,10 @@ function openCustomEqDialog(parentWin, info, onApply) {
         orientation: Gtk.Orientation.HORIZONTAL,
         spacing: 12,
         homogeneous: true,
-        margin_top: 12,
-        margin_bottom: 18,
-        margin_start: 18,
-        margin_end: 18,
+        margin_top: 10,
+        margin_bottom: 16,
+        margin_start: 16,
+        margin_end: 16,
         vexpand: true,
     });
 
@@ -239,20 +240,16 @@ function openCustomEqDialog(parentWin, info, onApply) {
         col.append(new Gtk.Label({label: name, css_classes: ['heading']}));
 
         const adj = new Gtk.Adjustment({
-            lower: -6,
-            upper: 6,
-            step_increment: 1,
-            page_increment: 1,
+            lower: -6, upper: 6, step_increment: 1, page_increment: 1,
             value: Math.round(current[idx] ?? 0),
         });
-
         const scale = new Gtk.Scale({
             orientation: Gtk.Orientation.VERTICAL,
             adjustment: adj,
             inverted: true,
             draw_value: false,
             vexpand: true,
-            height_request: 170,
+            height_request: 160,
         });
         scale.add_mark(0, Gtk.PositionType.RIGHT, null);
 
@@ -294,17 +291,37 @@ function openCustomEqDialog(parentWin, info, onApply) {
 }
 
 function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
-    const winTitle = new Adw.WindowTitle({
-        title: initialInfo.alias || initialInfo.model || 'Device',
-        subtitle: headerSummary(initialInfo),
-    });
-
-    const navPage = new Adw.NavigationPage({
-        title: initialInfo.alias || initialInfo.model || 'Device',
-    });
+    const titleStr = initialInfo.alias || initialInfo.model || 'Earbuds';
+    const navPage = new Adw.NavigationPage({title: titleStr});
 
     const toolbar = new Adw.ToolbarView();
-    const headerBar = new Adw.HeaderBar({title_widget: winTitle});
+    const headerBar = new Adw.HeaderBar();
+
+    // Subtle Device Info Popover (keeps FW / Serial / MAC off main screen)
+    const infoPopover = new Gtk.Popover();
+    const infoBox = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: 4,
+        margin_top: 8,
+        margin_bottom: 8,
+        margin_start: 10,
+        margin_end: 10,
+    });
+    const infoLbl = new Gtk.Label({
+        css_classes: ['caption', 'monospace'],
+        halign: Gtk.Align.START,
+        selectable: true,
+    });
+    infoBox.append(infoLbl);
+    infoPopover.set_child(infoBox);
+
+    const infoBtn = new Gtk.MenuButton({
+        icon_name: 'dialog-information-symbolic',
+        popover: infoPopover,
+        tooltip_text: 'Device Info',
+        css_classes: ['flat'],
+    });
+    headerBar.pack_start(infoBtn);
     toolbar.add_top_bar(headerBar);
 
     const page = new Adw.PreferencesPage();
@@ -315,14 +332,58 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
     let syncing = false;
     let ringStoppedOnClose = false;
 
-    const refreshHeader = cur => {
-        const name = cur.alias || cur.model || 'Device';
-        navPage.set_title(name);
-        winTitle.set_title(name);
-        winTitle.set_subtitle(headerSummary(cur));
-    };
+    // 1. Clean Android/Google Hero (unboxed transparent earbud graphic + battery strip)
+    const heroGroup = new Adw.PreferencesGroup();
+    const heroClamp = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: 6,
+        halign: Gtk.Align.CENTER,
+        css_classes: ['buds-hero'],
+    });
 
-    // 1. Sound (Codec, Equalizer + Custom EQ, Ultra Bass, Bass Level, Spatial Audio)
+    const artPath = findArtworkPath(info.icon);
+    let heroGraphic;
+    if (artPath) {
+        const pic = Gtk.Picture.new_for_filename(artPath);
+        pic.set_can_shrink(true);
+        pic.set_size_request(88, 88);
+        pic.set_halign(Gtk.Align.CENTER);
+        heroGraphic = pic;
+    } else {
+        heroGraphic = new Gtk.Image({
+            icon_name: info.icon ? `bbm-${info.icon}-symbolic` : 'audio-headphones-symbolic',
+            pixel_size: 76,
+        });
+    }
+
+    const batLbl = new Gtk.Label({
+        css_classes: ['buds-bat-pill', 'numeric'],
+        halign: Gtk.Align.CENTER,
+    });
+
+    heroClamp.append(heroGraphic);
+    heroClamp.append(batLbl);
+    heroGroup.set_header_suffix(null);
+    heroGroup.add(heroClamp);
+    page.add(heroGroup);
+
+    const refreshHeader = cur => {
+        navPage.set_title(cur.alias || cur.model || 'Earbuds');
+        batLbl.set_label(batteryLine(cur));
+        const meta = [];
+        if (cur.model)
+            meta.push(`Model: ${cur.model}`);
+        if (cur.firmware)
+            meta.push(`Firmware: ${cur.firmware}`);
+        if (cur.serial)
+            meta.push(`Serial: ${cur.serial}`);
+        if (cur.mac)
+            meta.push(`MAC: ${cur.mac}`);
+        infoLbl.set_label(meta.join('\n') || 'Connected');
+    };
+    refreshHeader(info);
+
+    // 2. Sound (Codec, Equalizer, Ultra Bass single row, Spatial Audio)
     const soundUpdaters = [];
     if (info.audioCodecs?.length > 0 || info.supportsEq || info.supportsBass || info.supportsSpatial) {
         const soundGroup = new Adw.PreferencesGroup({title: 'Sound'});
@@ -331,10 +392,7 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
             const codecList = new Gtk.StringList();
             for (const c of info.audioCodecs)
                 codecList.append(c);
-            const codecRow = new Adw.ComboRow({
-                title: 'Codec',
-                model: codecList,
-            });
+            const codecRow = new Adw.ComboRow({title: 'Codec', model: codecList});
             const syncCodec = cur => {
                 const idx = cur.audioCodecs.indexOf(cur.activeCodec);
                 if (idx >= 0)
@@ -356,17 +414,14 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
             const eqList = new Gtk.StringList();
             for (const p of info.eqPresets)
                 eqList.append(p);
-            const eqRow = new Adw.ComboRow({
-                title: 'Equalizer',
-                model: eqList,
-            });
+            const eqRow = new Adw.ComboRow({title: 'Equalizer', model: eqList});
 
             let customBtn = null;
             if (info.supportsCustomEq) {
                 customBtn = new Gtk.Button({
-                    icon_name: 'emblem-system-symbolic',
+                    icon_name: 'document-edit-symbolic',
                     valign: Gtk.Align.CENTER,
-                    tooltip_text: 'Custom EQ',
+                    tooltip_text: 'Edit Custom EQ',
                     css_classes: ['flat'],
                 });
                 customBtn.connect('clicked', () => {
@@ -381,11 +436,12 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
                 if (cur.eqPreset >= 0 && cur.eqPreset < cur.eqPresets.length)
                     eqRow.set_selected(cur.eqPreset);
                 const selectedName = cur.eqPresets[cur.eqPreset] ?? '';
+                const isCustom = selectedName === 'Custom';
                 if (customBtn)
-                    customBtn.set_visible(Boolean(cur.supportsCustomEq));
-                if (selectedName === 'Custom' && cur.customEq) {
+                    customBtn.set_visible(Boolean(cur.supportsCustomEq) && isCustom);
+                if (isCustom && cur.customEq) {
                     const [b, m, t] = cur.customEq.map(v => `${v > 0 ? '+' : ''}${Math.round(v)}`);
-                    eqRow.set_subtitle(`Bass ${b} · Mid ${m} · Treble ${t} dB`);
+                    eqRow.set_subtitle(`${b} / ${m} / ${t} dB`);
                 } else {
                     eqRow.set_subtitle('');
                 }
@@ -401,67 +457,62 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
         }
 
         if (info.supportsBass) {
-            const bassSwitch = new Adw.SwitchRow({
-                title: 'Ultra Bass',
-                active: info.bassEnabled,
+            const bassRow = new Adw.ActionRow({title: 'Ultra Bass'});
+            const maxLvl = Math.max(1, info.bassMax || 5);
+            const pillsBox = new Gtk.Box({
+                orientation: Gtk.Orientation.HORIZONTAL,
+                css_classes: ['linked'],
+                valign: Gtk.Align.CENTER,
+                margin_end: 6,
+            });
+            const lvlBtns = [];
+            for (let lvl = 1; lvl <= maxLvl; lvl++) {
+                const b = new Gtk.ToggleButton({
+                    label: `${lvl}`,
+                    css_classes: ['buds-seg-btn'],
+                });
+                b.connect('toggled', () => {
+                    if (syncing)
+                        return;
+                    if (b.get_active()) {
+                        syncing = true;
+                        lvlBtns.forEach((other, idx) => other.set_active(idx + 1 === lvl));
+                        syncing = false;
+                        setControl(bus, devPath, 'bass-level', lvl);
+                    } else if (lvlBtns.every(other => !other.get_active())) {
+                        syncing = true;
+                        b.set_active(true);
+                        syncing = false;
+                    }
+                });
+                pillsBox.append(b);
+                lvlBtns.push(b);
+            }
+
+            const bassSwitch = new Gtk.Switch({
+                valign: Gtk.Align.CENTER,
+                active: Boolean(info.bassEnabled),
             });
             bassSwitch.connect('notify::active', () => {
+                const on = bassSwitch.get_active();
+                pillsBox.set_visible(on);
                 if (!syncing)
-                    setControl(bus, devPath, 'bass-enable', bassSwitch.get_active() ? 1 : 0);
+                    setControl(bus, devPath, 'bass-enable', on ? 1 : 0);
             });
-            soundGroup.add(bassSwitch);
 
-            const bassRow = new Adw.ActionRow({title: 'Bass Level'});
-            const bassBox = new Gtk.Box({
-                orientation: Gtk.Orientation.HORIZONTAL,
-                spacing: 8,
-                valign: Gtk.Align.CENTER,
-            });
-            const bassValLbl = new Gtk.Label({
-                label: `${Math.max(1, info.bassLevel || 1)}`,
-                css_classes: ['numeric', 'dim-label'],
-                width_chars: 2,
-            });
-            const bassScale = new Gtk.Scale({
-                orientation: Gtk.Orientation.HORIZONTAL,
-                adjustment: new Gtk.Adjustment({
-                    lower: 1,
-                    upper: info.bassMax || 5,
-                    step_increment: 1,
-                    page_increment: 1,
-                    value: Math.max(1, info.bassLevel || 1),
-                }),
-                digits: 0,
-                draw_value: false,
-                valign: Gtk.Align.CENTER,
-                width_request: 170,
-            });
-            for (let i = 1; i <= (info.bassMax || 5); i++)
-                bassScale.add_mark(i, Gtk.PositionType.BOTTOM, null);
-
-            bassSwitch.bind_property('active', bassRow, 'sensitive', GObject.BindingFlags.SYNC_CREATE);
-            bassScale.connect('value-changed', () => {
-                if (syncing)
-                    return;
-                const v = Math.round(bassScale.get_value());
-                if (Math.abs(bassScale.get_value() - v) > 0.01) {
-                    bassScale.set_value(v);
-                    return;
-                }
-                bassValLbl.set_label(`${v}`);
-                setControl(bus, devPath, 'bass-level', v);
-            });
-            bassBox.append(bassValLbl);
-            bassBox.append(bassScale);
-            bassRow.add_suffix(bassBox);
+            bassRow.add_suffix(pillsBox);
+            bassRow.add_suffix(bassSwitch);
             soundGroup.add(bassRow);
 
-            soundUpdaters.push(cur => {
-                const lvl = Math.max(1, cur.bassLevel || 1);
-                bassSwitch.set_active(Boolean(cur.bassEnabled));
-                bassScale.set_value(lvl);
-                bassValLbl.set_label(`${lvl}`);
-            });
+            const syncBass = cur => {
+                const on = Boolean(cur.bassEnabled);
+                const lvl = Math.min(maxLvl, Math.max(1, cur.bassLevel || 1));
+                bassSwitch.set_active(on);
+                pillsBox.set_visible(on);
+                lvlBtns.forEach((b, idx) => b.set_active(idx + 1 === lvl));
+            };
+            syncBass(info);
+            soundUpdaters.push(syncBass);
         }
 
         if (info.supportsSpatial) {
@@ -480,7 +531,219 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
         page.add(soundGroup);
     }
 
-    // 2. Device (Low Latency, In-Ear Detection, Ear Tip Fit Test, Find My Earbuds)
+    // 3. Controls (Flat inline segmented Left | Right tabs — zero nested expanders)
+    let syncGestures = null;
+    if (info.supportsGestures && info.gestures?.length > 0) {
+        const groupsOrder = [];
+        for (const s of info.gestures) {
+            if (!groupsOrder.includes(s.group))
+                groupsOrder.push(s.group);
+        }
+
+        const gestureGroup = new Adw.PreferencesGroup({title: 'Controls'});
+        let activeGroup = groupsOrder[0];
+
+        if (groupsOrder.length > 1) {
+            const tabBox = new Gtk.Box({
+                orientation: Gtk.Orientation.HORIZONTAL,
+                css_classes: ['linked'],
+                valign: Gtk.Align.CENTER,
+            });
+            const tabBtns = [];
+            for (const g of groupsOrder) {
+                const tb = new Gtk.ToggleButton({
+                    label: groupLabel(g),
+                    active: g === activeGroup,
+                    css_classes: ['buds-seg-btn'],
+                });
+                tabBtns.push({group: g, btn: tb});
+                tabBox.append(tb);
+            }
+            for (const item of tabBtns) {
+                item.btn.connect('toggled', () => {
+                    if (syncing)
+                        return;
+                    if (item.btn.get_active()) {
+                        activeGroup = item.group;
+                        syncing = true;
+                        tabBtns.forEach(x => x.btn.set_active(x.group === activeGroup));
+                        syncing = false;
+                        updateGroupVisibility();
+                    } else if (tabBtns.every(x => !x.btn.get_active())) {
+                        syncing = true;
+                        item.btn.set_active(true);
+                        syncing = false;
+                    }
+                });
+            }
+            gestureGroup.set_header_suffix(tabBox);
+        }
+
+        const slotControllers = [];
+        function updateGroupVisibility() {
+            for (const sc of slotControllers) {
+                const matchGroup = sc.group === activeGroup;
+                sc.combo.set_visible(matchGroup);
+                if (sc.ncRow)
+                    sc.ncRow.set_visible(matchGroup && NC_ACTION_BYTES.has(sc.currentAction));
+            }
+        }
+
+        for (const slot of info.gestures) {
+            const optLabels = new Gtk.StringList();
+            for (const act of slot.actions)
+                optLabels.append(act.label);
+
+            const combo = new Adw.ComboRow({title: slot.title, model: optLabels});
+            gestureGroup.add(combo);
+
+            let ncRow = null;
+            let ncButtons = null;
+            if (slot.hasNcCycle) {
+                ncRow = new Adw.ActionRow({title: 'Noise Control Cycle'});
+                const box = new Gtk.Box({
+                    orientation: Gtk.Orientation.HORIZONTAL,
+                    css_classes: ['linked'],
+                    valign: Gtk.Align.CENTER,
+                });
+                const btnOff = new Gtk.ToggleButton({label: 'Off', css_classes: ['buds-seg-btn']});
+                const btnTrans = new Gtk.ToggleButton({label: 'Transparency', css_classes: ['buds-seg-btn']});
+                const btnAnc = new Gtk.ToggleButton({label: 'ANC', css_classes: ['buds-seg-btn']});
+                ncButtons = [btnOff, btnTrans, btnAnc];
+                for (const b of ncButtons)
+                    box.append(b);
+                ncRow.add_suffix(box);
+                gestureGroup.add(ncRow);
+
+                const applyCycle = () => {
+                    if (syncing)
+                        return;
+                    const mask =
+                        (btnOff.get_active() ? 0b100 : 0) |
+                        (btnTrans.get_active() ? 0b010 : 0) |
+                        (btnAnc.get_active() ? 0b001 : 0);
+                    const byte = NC_BITMASK_TO_BYTE[mask];
+                    if (byte !== undefined)
+                        setGesture(bus, devPath, slot, byte);
+                };
+                for (const b of ncButtons) {
+                    b.connect('toggled', () => {
+                        if (syncing)
+                            return;
+                        if (ncButtons.filter(x => x.get_active()).length < 2) {
+                            syncing = true;
+                            b.set_active(true);
+                            syncing = false;
+                            return;
+                        }
+                        applyCycle();
+                    });
+                }
+            }
+
+            const ctrl = {group: slot.group, combo, ncRow, currentAction: slot.action};
+            slotControllers.push(ctrl);
+
+            const syncSlot = s => {
+                ctrl.currentAction = s.action;
+                const targetByte = NC_ACTION_BYTES.has(s.action) ? 0x0A : s.action;
+                const i = slot.actions.findIndex(a => a.id === targetByte);
+                combo.set_selected(i >= 0 ? i : 0);
+                if (ncRow && ncButtons) {
+                    ncRow.set_visible(ctrl.group === activeGroup && NC_ACTION_BYTES.has(s.action));
+                    const mask = NC_BYTE_TO_BITMASK[s.action] ?? 0b111;
+                    ncButtons[0].set_active((mask & 0b100) !== 0);
+                    ncButtons[1].set_active((mask & 0b010) !== 0);
+                    ncButtons[2].set_active((mask & 0b001) !== 0);
+                }
+            };
+            syncSlot(slot);
+
+            combo.connect('notify::selected', () => {
+                if (syncing)
+                    return;
+                const chosen = slot.actions[combo.get_selected()];
+                if (!chosen)
+                    return;
+                let byte = chosen.id;
+                if (byte === 0x0A && ncButtons) {
+                    const mask =
+                        (ncButtons[0].get_active() ? 0b100 : 0) |
+                        (ncButtons[1].get_active() ? 0b010 : 0) |
+                        (ncButtons[2].get_active() ? 0b001 : 0);
+                    byte = NC_BITMASK_TO_BYTE[mask] ?? 0x0A;
+                }
+                ctrl.currentAction = byte;
+                if (ncRow)
+                    ncRow.set_visible(ctrl.group === activeGroup && NC_ACTION_BYTES.has(byte));
+                setGesture(bus, devPath, slot, byte);
+            });
+
+            ctrl.sync = cur => {
+                const match = cur.gestures?.find(g => g.device === slot.device && g.gtype === slot.gtype);
+                if (match)
+                    syncSlot(match);
+            };
+        }
+
+        updateGroupVisibility();
+        page.add(gestureGroup);
+        syncGestures = cur => slotControllers.forEach(sc => sc.sync(cur));
+    }
+
+    // 4. Multipoint Connections (Flat list, strictly shows connected count, no paired count clutter)
+    let syncDual = null;
+    if (info.supportsDualConn) {
+        const connGroup = new Adw.PreferencesGroup({title: 'Multipoint Connections'});
+
+        const dcSwitch = new Adw.SwitchRow({
+            title: 'Multipoint',
+            active: info.dualConn,
+        });
+        dcSwitch.connect('notify::active', () => {
+            if (!syncing)
+                setControl(bus, devPath, 'dual-conn', dcSwitch.get_active() ? 1 : 0);
+        });
+        connGroup.add(dcSwitch);
+
+        let dynamicDevRows = [];
+        const rebuildDualDevices = cur => {
+            const on = Boolean(cur.dualConn);
+            dcSwitch.set_active(on);
+            for (const r of dynamicDevRows)
+                connGroup.remove(r);
+            dynamicDevRows = [];
+
+            const devs = cur.dualDevices ?? [];
+            const connectedCount = devs.filter(d => d.connected).length;
+            connGroup.set_description(connectedCount > 0 ? `${connectedCount} connected` : '');
+
+            for (const dev of devs) {
+                const row = new Adw.ActionRow({
+                    title: dev.name || formatMac(dev.mac),
+                    subtitle: dev.connected ? 'Connected' : '',
+                });
+                const btn = new Gtk.Button({
+                    label: dev.connected ? 'Disconnect' : 'Connect',
+                    valign: Gtk.Align.CENTER,
+                    css_classes: dev.connected ? ['flat'] : ['suggested-action'],
+                });
+                btn.connect('clicked', () => {
+                    btn.set_sensitive(false);
+                    setDualDevice(bus, devPath, dev.mac, !dev.connected);
+                });
+                row.add_suffix(btn);
+                connGroup.add(row);
+                dynamicDevRows.push(row);
+            }
+        };
+
+        rebuildDualDevices(info);
+        page.add(connGroup);
+        syncDual = rebuildDualDevices;
+    }
+
+    // 5. Device (Low Latency, In-Ear Detection, Ear Tip Fit Test, Find My Earbuds)
     const deviceUpdaters = [];
     if (info.supportsLowLatency || info.supportsInEar || info.supportsFitTest || info.supportsRing) {
         const devGroup = new Adw.PreferencesGroup({title: 'Device'});
@@ -512,10 +775,7 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
         }
 
         if (info.supportsFitTest) {
-            const fitRow = new Adw.ActionRow({
-                title: 'Ear Tip Fit Test',
-                activatable: true,
-            });
+            const fitRow = new Adw.ActionRow({title: 'Ear Tip Fit Test', activatable: true});
             fitRow.add_suffix(new Gtk.Image({icon_name: 'go-next-symbolic'}));
 
             let fitDialog = null;
@@ -525,15 +785,7 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
             let stTitle = null;
             let testBtn = null;
 
-            const statusStr = code => {
-                if (code === 1)
-                    return 'Good Fit';
-                if (code === 2)
-                    return 'Adjust Fit';
-                if (code === 3)
-                    return 'Error';
-                return 'Ready';
-            };
+            const statusStr = code => (code === 1 ? 'Good Fit' : code === 2 ? 'Adjust Fit' : code === 3 ? 'Error' : 'Ready');
 
             const applyFitUi = cur => {
                 if (!fitDialog)
@@ -560,18 +812,14 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
             };
 
             fitRow.connect('activated', () => {
-                fitDialog = new Adw.Dialog({
-                    title: 'Ear Tip Fit Test',
-                    content_width: 310,
-                    content_height: 280,
-                });
+                fitDialog = new Adw.Dialog({title: 'Ear Tip Fit Test', content_width: 300, content_height: 270});
                 const tv = new Adw.ToolbarView();
                 tv.add_top_bar(new Adw.HeaderBar());
 
                 const content = new Gtk.Box({
                     orientation: Gtk.Orientation.VERTICAL,
                     spacing: 14,
-                    margin_top: 16,
+                    margin_top: 14,
                     margin_bottom: 18,
                     margin_start: 18,
                     margin_end: 18,
@@ -579,7 +827,6 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
 
                 stTitle = new Gtk.Label({
                     label: 'Wear both earbuds before starting',
-                    css_classes: ['body'],
                     wrap: true,
                     halign: Gtk.Align.CENTER,
                 });
@@ -673,12 +920,13 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
             const ringRow = new Adw.ActionRow({title: 'Find My Earbuds'});
             const btnBox = new Gtk.Box({
                 orientation: Gtk.Orientation.HORIZONTAL,
-                spacing: 6,
+                css_classes: ['linked'],
                 valign: Gtk.Align.CENTER,
             });
             const ringL = new Gtk.ToggleButton({
                 label: info.dualRing ? 'Left' : 'Ring',
                 active: info.ringLeft,
+                css_classes: ['buds-seg-btn'],
             });
             ringL.connect('toggled', () => {
                 if (!syncing)
@@ -691,6 +939,7 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
                 ringR = new Gtk.ToggleButton({
                     label: 'Right',
                     active: info.ringRight,
+                    css_classes: ['buds-seg-btn'],
                 });
                 ringR.connect('toggled', () => {
                     if (!syncing)
@@ -719,184 +968,6 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
         }
 
         page.add(devGroup);
-    }
-
-    // 3. Multipoint Connections
-    let syncDual = null;
-    if (info.supportsDualConn) {
-        const connGroup = new Adw.PreferencesGroup({title: 'Multipoint Connections'});
-
-        const dcSwitch = new Adw.SwitchRow({
-            title: 'Multipoint',
-            active: info.dualConn,
-        });
-        dcSwitch.connect('notify::active', () => {
-            if (!syncing)
-                setControl(bus, devPath, 'dual-conn', dcSwitch.get_active() ? 1 : 0);
-        });
-        connGroup.add(dcSwitch);
-
-        const devicesExpander = new Adw.ExpanderRow({title: 'Paired Devices'});
-        let dynamicDevRows = [];
-
-        const rebuildDualDevices = cur => {
-            dcSwitch.set_active(Boolean(cur.dualConn));
-            for (const r of dynamicDevRows)
-                devicesExpander.remove(r);
-            dynamicDevRows = [];
-
-            const devs = cur.dualDevices ?? [];
-            const activeCount = devs.filter(d => d.connected).length;
-            devicesExpander.set_subtitle(
-                devs.length > 0 ? `${activeCount} connected · ${devs.length} paired` : ''
-            );
-
-            for (const dev of devs) {
-                const row = new Adw.ActionRow({
-                    title: dev.name || formatMac(dev.mac),
-                    subtitle: dev.connected ? 'Connected' : formatMac(dev.mac),
-                });
-                const btn = new Gtk.Button({
-                    label: dev.connected ? 'Disconnect' : 'Connect',
-                    valign: Gtk.Align.CENTER,
-                    css_classes: dev.connected ? ['flat'] : ['suggested-action'],
-                });
-                btn.connect('clicked', () => {
-                    btn.set_sensitive(false);
-                    setDualDevice(bus, devPath, dev.mac, !dev.connected);
-                });
-                row.add_suffix(btn);
-                devicesExpander.add_row(row);
-                dynamicDevRows.push(row);
-            }
-        };
-
-        rebuildDualDevices(info);
-        connGroup.add(devicesExpander);
-        page.add(connGroup);
-        syncDual = rebuildDualDevices;
-    }
-
-    // 4. Controls (Left / Right / Case Dial)
-    let syncGestures = null;
-    if (info.supportsGestures && info.gestures?.length > 0) {
-        const gestureGroup = new Adw.PreferencesGroup({title: 'Controls'});
-        const expanders = new Map();
-        const slotUpdaters = [];
-
-        for (const slot of info.gestures) {
-            if (!expanders.has(slot.group)) {
-                const exp = new Adw.ExpanderRow({
-                    title: groupDisplayName(slot.group),
-                });
-                expanders.set(slot.group, exp);
-                gestureGroup.add(exp);
-            }
-
-            const exp = expanders.get(slot.group);
-            const optLabels = new Gtk.StringList();
-            for (const act of slot.actions)
-                optLabels.append(act.label);
-
-            const combo = new Adw.ComboRow({
-                title: slot.title,
-                model: optLabels,
-            });
-            exp.add_row(combo);
-
-            let ncRow = null;
-            let ncButtons = null;
-            if (slot.hasNcCycle) {
-                ncRow = new Adw.ActionRow({title: 'Noise Control Cycle'});
-                const box = new Gtk.Box({
-                    orientation: Gtk.Orientation.HORIZONTAL,
-                    spacing: 4,
-                    valign: Gtk.Align.CENTER,
-                });
-                const btnOff = new Gtk.ToggleButton({label: 'Off'});
-                const btnTrans = new Gtk.ToggleButton({label: 'Transparency'});
-                const btnAnc = new Gtk.ToggleButton({label: 'ANC'});
-                ncButtons = [btnOff, btnTrans, btnAnc];
-                for (const b of ncButtons)
-                    box.append(b);
-                ncRow.add_suffix(box);
-                exp.add_row(ncRow);
-
-                const applyCycle = () => {
-                    if (syncing)
-                        return;
-                    const mask =
-                        (btnOff.get_active() ? 0b100 : 0) |
-                        (btnTrans.get_active() ? 0b010 : 0) |
-                        (btnAnc.get_active() ? 0b001 : 0);
-                    const byte = NC_BITMASK_TO_BYTE[mask];
-                    if (byte !== undefined)
-                        setGesture(bus, devPath, slot, byte);
-                };
-                for (const b of ncButtons) {
-                    b.connect('toggled', () => {
-                        if (syncing)
-                            return;
-                        if (ncButtons.filter(x => x.get_active()).length < 2) {
-                            syncing = true;
-                            b.set_active(true);
-                            syncing = false;
-                            return;
-                        }
-                        applyCycle();
-                    });
-                }
-            }
-
-            const findOptIdx = actionByte => {
-                const targetByte = NC_ACTION_BYTES.has(actionByte) ? 0x0A : actionByte;
-                const i = slot.actions.findIndex(a => a.id === targetByte);
-                return i >= 0 ? i : 0;
-            };
-
-            const syncSlot = s => {
-                combo.set_selected(findOptIdx(s.action));
-                if (ncRow && ncButtons) {
-                    ncRow.set_visible(NC_ACTION_BYTES.has(s.action));
-                    const mask = NC_BYTE_TO_BITMASK[s.action] ?? 0b111;
-                    ncButtons[0].set_active((mask & 0b100) !== 0);
-                    ncButtons[1].set_active((mask & 0b010) !== 0);
-                    ncButtons[2].set_active((mask & 0b001) !== 0);
-                }
-            };
-
-            syncSlot(slot);
-
-            combo.connect('notify::selected', () => {
-                if (syncing)
-                    return;
-                const chosen = slot.actions[combo.get_selected()];
-                if (!chosen)
-                    return;
-                let byte = chosen.id;
-                if (byte === 0x0A && ncButtons) {
-                    const mask =
-                        (ncButtons[0].get_active() ? 0b100 : 0) |
-                        (ncButtons[1].get_active() ? 0b010 : 0) |
-                        (ncButtons[2].get_active() ? 0b001 : 0);
-                    byte = NC_BITMASK_TO_BYTE[mask] ?? 0x0A;
-                }
-                if (ncRow)
-                    ncRow.set_visible(NC_ACTION_BYTES.has(byte));
-                setGesture(bus, devPath, slot, byte);
-            });
-
-            slotUpdaters.push(cur => {
-                const match = cur.gestures?.find(
-                    g => g.device === slot.device && g.gtype === slot.gtype
-                );
-                if (match)
-                    syncSlot(match);
-            });
-        }
-
-        page.add(gestureGroup);
-        syncGestures = cur => slotUpdaters.forEach(fn => fn(cur));
     }
 
     const applyUpdate = cur => {
@@ -941,14 +1012,11 @@ function buildDeviceListPage(bus, navView, getRootWindow) {
     toolbar.add_top_bar(new Adw.HeaderBar());
 
     const page = new Adw.PreferencesPage();
-    const grp = new Adw.PreferencesGroup({title: 'Connected Devices'});
+    const grp = new Adw.PreferencesGroup();
 
     const devices = listDevices(bus);
     if (devices.length === 0) {
-        grp.add(new Adw.ActionRow({
-            title: 'No connected devices',
-            subtitle: 'Pair or connect supported earbuds via Bluetooth',
-        }));
+        grp.add(new Adw.ActionRow({title: 'No connected devices'}));
     } else {
         for (const p of devices) {
             const info = getExpandedInfo(bus, p);
@@ -956,13 +1024,21 @@ function buildDeviceListPage(bus, navView, getRootWindow) {
                 continue;
             const row = new Adw.ActionRow({
                 title: info.alias || info.model || p,
-                subtitle: listBatterySummary(info),
+                subtitle: batteryLine(info),
                 activatable: true,
             });
-            row.add_prefix(new Gtk.Image({
-                icon_name: info.icon ? `bbm-${info.icon}-symbolic` : 'audio-headphones-symbolic',
-                pixel_size: 24,
-            }));
+            const artPath = findArtworkPath(info.icon);
+            if (artPath) {
+                const pic = Gtk.Picture.new_for_filename(artPath);
+                pic.set_can_shrink(true);
+                pic.set_size_request(28, 28);
+                row.add_prefix(pic);
+            } else {
+                row.add_prefix(new Gtk.Image({
+                    icon_name: info.icon ? `bbm-${info.icon}-symbolic` : 'audio-headphones-symbolic',
+                    pixel_size: 24,
+                }));
+            }
             row.add_suffix(new Gtk.Image({icon_name: 'go-next-symbolic'}));
             row.connect('activated', () => {
                 const latest = getExpandedInfo(bus, p) ?? info;
@@ -994,6 +1070,7 @@ app.connect('command-line', (application, cmdline) => {
 
 app.connect('activate', application => {
     addIconSearchPaths();
+    applyMinimalCss();
     const bus = Gio.bus_get_sync(Gio.BusType.SESSION, null);
 
     let win = application.get_active_window();
@@ -1001,8 +1078,8 @@ app.connect('activate', application => {
         win = new Adw.ApplicationWindow({
             application,
             title: 'budslinkd',
-            default_width: 480,
-            default_height: 620,
+            default_width: 440,
+            default_height: 610,
             width_request: 340,
         });
     }
