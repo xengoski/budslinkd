@@ -1,32 +1,53 @@
 # budslinkd
 
-ultralight rust d-bus daemon for bluetooth earbud battery, anc, and pipewire audio profiles.
+native android-style bluetooth earbud telemetry and controls inside gnome quick settings.
 
-replaces the 145 mb gtk4/gjs service with a 1.5 mb static-lto rust binary (~4 mb rss, ~1.9 mb pss, 0% idle cpu).
+pair your earbuds and get per-ear & case battery rings, active noise cancellation, audio codecs, equalizer presets, and blur my shell glass integration directly in the gnome bluetooth menu.
 
-## features
+## projects
 
-- **nothing / cmf** — per-ear & case battery, charging state, anc modes & levels
-- **google fast pair** (`df21fe2c`) — per-ear & case battery, hearable anc
-- **apple airpods / beats** (`74ec2172` / l2cap `0x1001`) — per-ear & case battery, anc, conversation awareness
-- **pipewire profile toggle** — switch `ldac` / `aptx` / `aac` / `sbc-xq` ↔ `headset-head-unit` inline
-- **event-driven** — reacts to bluez d-bus signals, zero polling, auto-exits when idle
+- **`ultralight/`** — minimal core daemon (~4 mb rss, 0% idle cpu) for per-ear/case battery, anc, and pipewire codec switching (`nothing/cmf`, `google fast pair`, `apple airpods/beats`).
+- **`expanded/`** — full vendor suite (`nothing/cmf`, `soundcore`, `samsung galaxy buds`, `google fast pair`, `apple airpods/beats`), pipewire codecs, cli (`budslinkd ctl`), and on-demand gtk4/libadwaita settings sheet (`budslinkd-prefs`, 0 mb when closed).
+- **`extension/`** — blur my shell glass styling, transparent device icons, and smooth macos-style transitions for gnome's bluetooth quick settings dropdown.
 
-## build
+## supported devices
+
+- **nothing / cmf** — ear (1/2/3/a/open), ear (stick), headphone (1/a), cmf buds / 2 / 2a / 2 plus / pro 2 / headphone pro
+- **google fast pair** — `df21fe2c` hearables (battery + anc)
+- **apple** — airpods, airpods pro, airpods max, beats, powerbeats
+- **soundcore** — liberty 4 nc, liberty 5 pro
+- **samsung** — galaxy buds series (buds / buds+ / live / pro / buds2 / buds2 pro / fe / buds3 / buds4)
+- **pipewire** — inline `ldac` / `aptx` / `aac` / `sbc-xq` ↔ `headset-head-unit` toggle
+
+## install
+
+### prebuilt binary (no rust required)
 
 ```sh
-cargo build --release
-install -Dm755 target/release/budslinkd ~/.local/bin/budslinkd
+curl -fsSL https://raw.githubusercontent.com/xengoski/budslinkd/main/install.sh | bash -s -- expanded --from-release
 ```
 
-## d-bus activation
+swap `expanded` for `ultralight` for the minimal build.
 
-`~/.local/share/dbus-1/services/io.github.maniacx.BudsLink.service`:
+### build from source
 
-```ini
-[D-BUS Service]
-Name=io.github.maniacx.BudsLink
-Exec=/home/$USER/.local/bin/budslinkd
+```sh
+git clone https://github.com/xengoski/budslinkd.git
+cd budslinkd
+make install-expanded   # or: make install-ultralight
+make install-extension  # blur my shell glass + transparent icons + animations
+```
+
+## cli (`expanded`)
+
+```sh
+budslinkd ctl status
+budslinkd ctl codec AAC
+budslinkd ctl eq 0
+budslinkd ctl bass 1 4
+budslinkd ctl spatial 1
+budslinkd ctl low-latency 1
+budslinkd ctl ring left 1
 ```
 
 ## license

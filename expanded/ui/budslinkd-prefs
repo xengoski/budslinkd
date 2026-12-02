@@ -1,0 +1,174 @@
+#!/usr/bin/env gjs -m
+import Adw from 'gi://Adw';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Gtk from 'gi://Gtk';
+import System from 'system';
+
+const BUS = 'io.github.maniacx.BudsLink';
+const OBJ = '/io/github/maniacx/BudsLink';
+const IFACE = 'io.github.maniacx.BudsLink.Expanded';
+
+function callDbus(method, params, replyType = null) {
+    return Gio.DBus.session.call_sync(
+        BUS, OBJ, IFACE, method, params, replyType, Gio.DBusCallFlags.NONE, -1, null
+    );
+}
+
+function setControl(path, key, val) {
+    callDbus('SetControl', new GLib.Variant('(ssi)', [path, key, val]));
+}
+
+function setCodec(path, label) {
+    callDbus('SetCodec', new GLib.Variant('(ss)', [path, label]));
+}
+
+const devicePath = ARGV[0] || '';
+
+const app = new Adw.Application({
+    application_id: 'io.github.maniacx.BudsLink.Prefs',
+    flags: Gio.ApplicationFlags.NON_UNIQUE,
+});
+
+app.connect('activate', () => {
+    let targetPath = devicePath;
+    if (!targetPath) {
+        const res = Gio.DBus.session.call_sync(
+            BUS, OBJ, 'io.github.maniacx.BudsLink.DeviceManager', 'ListDevices',
+            null, new GLib.VariantType('(ao)'), Gio.DBusCallFlags.NONE, -1, null
+        );
+        const list = res.deepUnpack()[0];
+        if (!list.length)
+            return;
+        targetPath = list[0];
+    }
+
+    const raw = callDbus(
+        'GetExpandedInfo',
+        new GLib.Variant('(s)', [targetPath]),
+        new GLib.VariantType('(s)')
+    ).deepUnpack()[0];
+    const info = JSON.parse(raw);
+
+    const win = new Adw.PreferencesWindow({
+        title: info.alias || info.model || 'Earbuds',
+        default_width: 460,
+        default_height: 580,
+        search_enabled: false,
+    });
+
+    const page = new Adw.PreferencesPage();
+    win.add(page);
+
+    const metaGroup = new Adw.PreferencesGroup({title: info.model || 'Device'});
+    if (info.firmware) {
+        const row = new Adw.ActionRow({title: 'Firmware'});
+        row.add_suffix(new Gtk.Label({label: info.firmware, css_classes: ['dim-label']}));
+        metaGroup.add(row);
+    }
+    if (info.serial) {
+        const row = new Adw.ActionRow({title: 'Serial'});
+        row.add_suffix(new Gtk.Label({label: info.serial, css_classes: ['dim-label']}));
+        metaGroup.add(row);
+    }
+    if (info.firmware || info.serial)
+        page.add(metaGroup);
+
+    if (info.audioCodecs?.length) {
+        const codecGroup = new Adw.PreferencesGroup({title: 'Audio'});
+        const model = Gtk.StringList.new(info.audioCodecs);
+        const combo = new Adw.ComboRow({title: 'Codec / Profile', model});
+        const activeIdx = Math.max(0, info.audioCodecs.indexOf(info.activeCodec));
+        combo.set_selected(activeIdx);
+        combo.connect('notify::selected', () => {
+            const label = info.audioCodecs[combo.get_selected()];
+            if (label)
+                setCodec(targetPath, label);
+        });
+        codecGroup.add(combo);
+        page.add(codecGroup);
+    }
+
+    if (info.supportsEq || info.supportsBass) {
+        const soundGroup = new Adw.PreferencesGroup({title: 'Sound'});
+        if (info.supportsEq && info.eqPresets?.length) {
+            const eqModel = Gtk.StringList.new(info.eqPresets);
+            const eqRow = new Adw.ComboRow({title: 'Equalizer Preset', model: eqModel});
+            eqRow.set_selected(Math.max(0, info.eqPreset));
+            eqRow.connect('notify::selected', () => {
+                setControl(targetPath, 'eq-preset', eqRow.get_selected());
+            });
+            soundGroup.add(eqRow);
+        }
+        if (info.supportsBass) {
+            const bassSwitch = new Adw.SwitchRow({
+                title: 'Ultra Bass',
+                active: Boolean(info.bassEnabled),
+            });
+            bassSwitch.connect('notify::active', () => {
+                setControl(targetPath, 'bass-enable', bassSwitch.active ? 1 : 0);
+            });
+            soundGroup.add(bassSwitch);
+
+            const bassAdj = new Gtk.Adjustment({
+                lower: 1,
+                upper: Math.max(1, info.bassMax || 5),
+                step_increment: 1,
+                value: Math.max(1, info.bassLevel || 1),
+            });
+            const bassLevel = new Adw.SpinRow({
+                title: 'Bass Level',
+                adjustment: bassAdj,
+                sensitive: bassSwitch.active,
+            });
+            bassSwitch.bind_property('active', bassLevel, 'sensitive', 0);
+            bassLevel.connect('notify::value', () => {
+                setControl(targetPath, 'bass-level', Math.round(bassLevel.value));
+            });
+            soundGroup.add(bassLevel);
+        }
+        page.add(soundGroup);
+    }
+
+    if (info.supportsSpatial || info.supportsLowLatency || info.supportsInEar || info.supportsDualConn) {
+        const featGroup = new Adw.PreferencesGroup({title: 'Features'});
+        const addToggle = (title, key, initial) => {
+            const row = new Adw.SwitchRow({title, active: Boolean(initial)});
+            row.connect('notify::active', () => setControl(targetPath, key, row.active ? 1 : 0));
+            featGroup.add(row);
+        };
+        if (info.supportsSpatial)
+            addToggle('Spatial Audio', 'spatial', info.spatialEnabled);
+        if (info.supportsLowLatency)
+            addToggle('Low Latency Mode', 'low-latency', info.lowLatency);
+        if (info.supportsInEar)
+            addToggle('In-Ear Detection', 'in-ear', info.inEar);
+        if (info.supportsDualConn)
+            addToggle('Dual Connection', 'dual-conn', info.dualConn);
+        page.add(featGroup);
+    }
+
+    if (info.supportsRing) {
+        const ringGroup = new Adw.PreferencesGroup({title: 'Find My Earbuds'});
+        const leftRow = new Adw.SwitchRow({title: 'Ring Left', active: false});
+        leftRow.connect('notify::active', () => setControl(targetPath, 'ring-left', leftRow.active ? 1 : 0));
+        ringGroup.add(leftRow);
+
+        const rightRow = new Adw.SwitchRow({title: 'Ring Right', active: false});
+        rightRow.connect('notify::active', () => setControl(targetPath, 'ring-right', rightRow.active ? 1 : 0));
+        ringGroup.add(rightRow);
+
+        win.connect('close-request', () => {
+            if (leftRow.active)
+                setControl(targetPath, 'ring-left', 0);
+            if (rightRow.active)
+                setControl(targetPath, 'ring-right', 0);
+            return false;
+        });
+        page.add(ringGroup);
+    }
+
+    win.present();
+});
+
+app.run([System.programInvocationName]);
