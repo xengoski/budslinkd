@@ -44,10 +44,23 @@ function addIconSearchPaths() {
     }
 }
 
-function findArtworkPath(iconName) {
+function findArtworkPath(iconName, model = '', mac = '') {
+    const dataHome = GLib.get_user_data_dir();
+    const cacheHome = GLib.get_user_cache_dir();
+    const slug = (model || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const macSlug = (mac || '').toLowerCase().replace(/[^a-f0-9]+/g, '');
+    const customDirs = [
+        `${cacheHome}/budslinkd/icons`,
+        `${dataHome}/budslinkd/icons`,
+    ];
+    for (const dir of customDirs) {
+        for (const key of [macSlug, slug]) {
+            if (key && GLib.file_test(`${dir}/${key}.png`, GLib.FileTest.EXISTS))
+                return `${dir}/${key}.png`;
+        }
+    }
     if (!iconName)
         return null;
-    const dataHome = GLib.get_user_data_dir();
     const dirs = [
         `${dataHome}/gnome-shell/extensions/Bluetooth-Battery-Meter@maniacx.github.com/icons/hicolor/scalable/actions`,
         `${dataHome}/io.github.maniacx.BudsLink/icons/hicolor/scalable/actions`,
@@ -160,6 +173,38 @@ function formatMac(mac) {
     if (!mac)
         return '';
     return mac.includes(':') ? mac : (mac.match(/.{1,2}/g)?.join(':') ?? mac);
+}
+
+function populateBatteryBox(box, cur) {
+    let child = box.get_first_child();
+    while (child) {
+        const next = child.get_next_sibling();
+        box.remove(child);
+        child = next;
+    }
+
+    const addPill = (iconName, text) => {
+        const pill = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 5,
+            valign: Gtk.Align.CENTER,
+        });
+        pill.append(new Gtk.Image({icon_name: iconName, pixel_size: 16}));
+        pill.append(new Gtk.Label({label: text, css_classes: ['buds-bat-pill', 'numeric']}));
+        box.append(pill);
+    };
+
+    const base = cur.icon || 'earbuds-stem';
+    if (cur.dualBattery) {
+        if (cur.battery1 > 0)
+            addPill(`bbm-${base}-left-symbolic`, `${cur.battery1}%${cur.battery1Status === 'charging' ? ' ⚡' : ''}`);
+        if (cur.battery2 > 0)
+            addPill(`bbm-${base}-right-symbolic`, `${cur.battery2}%${cur.battery2Status === 'charging' ? ' ⚡' : ''}`);
+        if (cur.battery3 > 0 && cur.caseIcon)
+            addPill(`bbm-${cur.caseIcon}-symbolic`, `${cur.battery3}%${cur.battery3Status === 'charging' ? ' ⚡' : ''}`);
+    } else if (cur.battery1 > 0) {
+        addPill(`bbm-${base}-symbolic`, `${cur.battery1}%${cur.battery1Status === 'charging' ? ' ⚡' : ''}`);
+    }
 }
 
 function batteryLine(cur) {
@@ -332,44 +377,44 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
     let syncing = false;
     let ringStoppedOnClose = false;
 
-    // 1. Clean Android/Google Hero (unboxed transparent earbud graphic + battery strip)
+    // 1. Clean Android/Google Hero (unboxed transparent earbud graphic + L/R/Case icons)
     const heroGroup = new Adw.PreferencesGroup();
     const heroClamp = new Gtk.Box({
         orientation: Gtk.Orientation.VERTICAL,
-        spacing: 6,
+        spacing: 4,
         halign: Gtk.Align.CENTER,
         css_classes: ['buds-hero'],
     });
 
-    const artPath = findArtworkPath(info.icon);
+    const artPath = findArtworkPath(info.icon, info.model, info.mac);
     let heroGraphic;
     if (artPath) {
         const pic = Gtk.Picture.new_for_filename(artPath);
         pic.set_can_shrink(true);
-        pic.set_size_request(88, 88);
+        pic.set_size_request(108, 108);
         pic.set_halign(Gtk.Align.CENTER);
         heroGraphic = pic;
     } else {
         heroGraphic = new Gtk.Image({
             icon_name: info.icon ? `bbm-${info.icon}-symbolic` : 'audio-headphones-symbolic',
-            pixel_size: 76,
+            pixel_size: 84,
         });
     }
 
-    const batLbl = new Gtk.Label({
-        css_classes: ['buds-bat-pill', 'numeric'],
+    const batBox = new Gtk.Box({
+        orientation: Gtk.Orientation.HORIZONTAL,
+        spacing: 18,
         halign: Gtk.Align.CENTER,
     });
 
     heroClamp.append(heroGraphic);
-    heroClamp.append(batLbl);
-    heroGroup.set_header_suffix(null);
+    heroClamp.append(batBox);
     heroGroup.add(heroClamp);
     page.add(heroGroup);
 
     const refreshHeader = cur => {
         navPage.set_title(cur.alias || cur.model || 'Earbuds');
-        batLbl.set_label(batteryLine(cur));
+        populateBatteryBox(batBox, cur);
         const meta = [];
         if (cur.model)
             meta.push(`Model: ${cur.model}`);
@@ -691,20 +736,19 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
         syncGestures = cur => slotControllers.forEach(sc => sc.sync(cur));
     }
 
-    // 4. Multipoint Connections (Flat list, strictly shows connected count, no paired count clutter)
+    // 4. Multipoint Connections (Switch in header, strictly shows connected count)
     let syncDual = null;
     if (info.supportsDualConn) {
         const connGroup = new Adw.PreferencesGroup({title: 'Multipoint Connections'});
-
-        const dcSwitch = new Adw.SwitchRow({
-            title: 'Multipoint',
-            active: info.dualConn,
+        const dcSwitch = new Gtk.Switch({
+            valign: Gtk.Align.CENTER,
+            active: Boolean(info.dualConn),
         });
         dcSwitch.connect('notify::active', () => {
             if (!syncing)
                 setControl(bus, devPath, 'dual-conn', dcSwitch.get_active() ? 1 : 0);
         });
-        connGroup.add(dcSwitch);
+        connGroup.set_header_suffix(dcSwitch);
 
         let dynamicDevRows = [];
         const rebuildDualDevices = cur => {
@@ -716,7 +760,10 @@ function buildDeviceConfigPage(bus, devPath, initialInfo, getRootWindow) {
 
             const devs = cur.dualDevices ?? [];
             const connectedCount = devs.filter(d => d.connected).length;
-            connGroup.set_description(connectedCount > 0 ? `${connectedCount} connected` : '');
+            connGroup.set_description(on && connectedCount > 0 ? `${connectedCount} connected` : '');
+
+            if (!on)
+                return;
 
             for (const dev of devs) {
                 const row = new Adw.ActionRow({
@@ -1027,7 +1074,7 @@ function buildDeviceListPage(bus, navView, getRootWindow) {
                 subtitle: batteryLine(info),
                 activatable: true,
             });
-            const artPath = findArtworkPath(info.icon);
+            const artPath = findArtworkPath(info.icon, info.model, info.mac);
             if (artPath) {
                 const pic = Gtk.Picture.new_for_filename(artPath);
                 pic.set_can_shrink(true);
