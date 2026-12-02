@@ -1,48 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODE="${1:-expanded}"
+TIER="${1:---expanded}"
+REPO_URL="https://github.com/xengoski/budslinkd"
+EXT_UUID="Bluetooth-Battery-Meter@maniacx.github.com"
 PREFIX="${PREFIX:-$HOME/.local}"
 BINDIR="$PREFIX/bin"
 DATADIR="$PREFIX/share"
-REPO="xengoski/budslinkd"
 
-usage() {
-    echo "usage: $0 [ultralight|expanded] [--from-release]"
+case "$TIER" in
+  --ultralight|ultralight) MODE="ultralight" ;;
+  --expanded|expanded)     MODE="expanded" ;;
+  -h|--help)
+    echo "Usage: ./install.sh [--expanded | --ultralight]"
+    exit 0
+    ;;
+  *)
+    echo "Unknown option: $TIER (expected --expanded or --ultralight)" >&2
     exit 1
-}
+    ;;
+esac
 
-FROM_RELEASE=0
-for arg in "$@"; do
-    case "$arg" in
-        ultralight|expanded) MODE="$arg" ;;
-        --from-release) FROM_RELEASE=1 ;;
-        -h|--help) usage ;;
-        *) usage ;;
-    esac
-done
+mkdir -p "$BINDIR" "$DATADIR/applications"
 
-mkdir -p "$BINDIR" "$DATADIR/dbus-1/services" "$DATADIR/applications"
-
-if [ "$FROM_RELEASE" -eq 1 ] || ! command -v cargo >/dev/null 2>&1; then
-    TMP=$(mktemp -d)
-    trap 'rm -rf "$TMP"' EXIT
-    TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep -o '"tag_name": *"[^"]*"' | head -n1 | cut -d'"' -f4)
-    URL="https://github.com/$REPO/releases/download/$TAG/budslinkd-$MODE-linux-x86_64.tar.gz"
-    echo "downloading $URL"
-    curl -fsSL "$URL" | tar -xz -C "$TMP"
-    install -Dm755 "$TMP/budslinkd" "$BINDIR/budslinkd"
-    if [ -f "$TMP/budslinkd-prefs" ]; then
-        install -Dm755 "$TMP/budslinkd-prefs" "$BINDIR/budslinkd-prefs"
-    fi
-else
+if [ -d "./extension" ] && [ -f "./Makefile" ]; then
+  if command -v cargo >/dev/null 2>&1; then
+    echo "==> Building budslinkd ($MODE) from source..."
     make "install-$MODE" PREFIX="$PREFIX"
+  else
+    echo "cargo not found. Installing prebuilt release from $REPO_URL..." >&2
+    exit 1
+  fi
+  echo "==> Installing GNOME Shell extension (Blur My Shell glass + transparent icons + macOS easing)..."
+  make install-extension PREFIX="$PREFIX"
+else
+  TMP=$(mktemp -d)
+  trap 'rm -rf "$TMP"' EXIT
+  echo "==> Downloading latest budslinkd ($MODE) + GNOME Shell extension..."
+  curl -fsSL "$REPO_URL/releases/latest/download/budslinkd-${MODE}-x86_64.tar.gz" -o "$TMP/pkg.tar.gz"
+  curl -fsSL "$REPO_URL/releases/latest/download/budslinkd-gnome-extension.shell-extension.zip" -o "$TMP/ext.zip"
+
+  if [ "$MODE" = "ultralight" ]; then
+    tar -xzf "$TMP/pkg.tar.gz" -C "$BINDIR"
+    chmod +x "$BINDIR/budslinkd"
+  else
+    tar -xzf "$TMP/pkg.tar.gz" -C "$PREFIX"
+    chmod +x "$BINDIR/budslinkd" "$BINDIR/budslinkd-prefs"
+    update-desktop-database "$DATADIR/applications" 2>/dev/null || true
+  fi
+
+  gnome-extensions install --force "$TMP/ext.zip"
+  gnome-extensions enable "$EXT_UUID" 2>/dev/null || true
 fi
 
-if [ -d "$HOME/.local/share/gnome-shell/extensions/Bluetooth-Battery-Meter@maniacx.github.com" ]; then
-    if [ -f "$(dirname "$0")/extension/apply.py" ]; then
-        python3 "$(dirname "$0")/extension/apply.py" || true
-    fi
-fi
+pkill -x budslinkd 2>/dev/null || true
+nohup "$BINDIR/budslinkd" --daemon >/dev/null 2>&1 &
 
-echo "installed budslinkd ($MODE) to $BINDIR"
+echo "==> Done! budslinkd ($MODE) and GNOME Shell extension are active."
+echo "    Log out and back in once if GNOME Shell needs a fresh session reload."

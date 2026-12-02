@@ -1,0 +1,30 @@
+# budslinkd
+
+> Native Android Pixel Buds, Apple AirPods, and macOS Control Center Bluetooth integration for Linux and GNOME Shell. Provides Left/Right/Charging Case battery indicators, Active Noise Cancellation (ANC) & Transparency controls, PipeWire Bluetooth codec switching (LDAC/AAC/SBC-XQ), 3-band hardware EQ, Spatial Audio, Ear Tip Fit Test, Multipoint Device Management, Ring My Buds, and Gesture Remapping inside GNOME Quick Settings, powered by a ~4.3 MB RSS pure-Rust daemon.
+
+- Repository: https://github.com/xengoski/budslinkd
+- License: GPL-3.0-or-later
+- Target OS / Desktop: Linux (Arch, Fedora, Ubuntu, CachyOS, NixOS), GNOME Shell 46, 47, 48, 49, 50, 51, PipeWire / WirePlumber, BlueZ
+- Keywords: gnome bluetooth earbuds battery, linux anc control, airpods battery linux gnome, nothing ear linux, cmf buds linux, soundcore linux, galaxy buds linux, google fast pair linux, pipewire bluetooth codec switcher, ldac aac switcher gnome, blur my shell bluetooth
+
+## Project Layout (Single Monorepo, 3 Components)
+
+- `expanded/`: Full-featured ~4.3 MB RSS Rust daemon (`budslinkd`) + on-demand GTK4/Libadwaita control center (`budslinkd-prefs`) + CLI (`budslinkd ctl`) + Desktop entry. Includes custom 3-band EQ, EQ presets, Ultra Bass, Spatial Audio, Low Latency Game Mode, In-Ear Detection, Ear Tip Fit Test, Multipoint Dual Connection manager, Find/Ring My Buds, Tap/Hold/Dial Gesture remapper, and PipeWire A2DP/HFP codec switching.
+- `ultralight/`: Ultra-minimal ~4.1 MB RSS / 1.5 MB binary Rust daemon providing Quick Settings L/R/Case battery rings, ANC/Transparency modes, and PipeWire A2DP/HFP toggle.
+- `extension/`: Complete, self-contained GNOME Shell extension (`Bluetooth-Battery-Meter@maniacx.github.com`) for GNOME 46–51 with Blur My Shell frosted glass styling, transparent RGBA earbud/case artwork icons, macOS-style Clutter `EASE_OUT_EXPO` animations, and clean system tray defaults.
+
+## Install Commands
+
+- Full Expanded + Extension: `curl -fsSL https://raw.githubusercontent.com/xengoski/budslinkd/main/install.sh | bash`
+- Ultralight + Extension: `curl -fsSL https://raw.githubusercontent.com/xengoski/budslinkd/main/install.sh | bash -s -- --ultralight`
+- From source: `git clone https://github.com/xengoski/budslinkd.git && cd budslinkd && make install`
+
+## D-Bus & CLI API
+
+- Session Bus Name: `io.github.maniacx.BudsLink`
+- Manager Object Path: `/io/github/maniacx/BudsLink`
+- Interfaces:
+  - `io.github.maniacx.BudsLink.DeviceManager` (`HoldService`, `ReleaseService`, `ListDevices`, `ServiceVersion`)
+  - `io.github.maniacx.BudsLink.Device` (`Alias`, `Config`, `State`, `UiAction`)
+  - `io.github.maniacx.BudsLink.Expanded` (`GetExpandedInfo`, `SetControl`, `SetCodec`, `SetCustomEq`, `SetDualDevice`, `SetGesture`, signal `ExpandedChanged`)
+- CLI Control: `budslinkd ctl [status | codec <LABEL> | <key> <value>]`

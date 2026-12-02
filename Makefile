@@ -1,40 +1,65 @@
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share
-DBUS_DIR ?= $(DATADIR)/dbus-1/services
-APPS_DIR ?= $(DATADIR)/applications
+EXT_UUID := Bluetooth-Battery-Meter@maniacx.github.com
+EXT_DIR := $(DATADIR)/gnome-shell/extensions/$(EXT_UUID)
 
-.PHONY: all ultralight expanded install-ultralight install-expanded install-extension uninstall clean
+.PHONY: all build-ultralight build-expanded install-ultralight install-expanded install-extension install pack-extension dist clean
 
-all: ultralight expanded
+all: build-ultralight build-expanded
 
-ultralight:
+build-ultralight:
 	cd ultralight && cargo build --release
 
-expanded:
+build-expanded:
 	cd expanded && cargo build --release
 
-install-ultralight: ultralight
+install-ultralight: build-ultralight
 	install -Dm755 ultralight/target/release/budslinkd $(BINDIR)/budslinkd
-	$(MAKE) _install-service
 
-install-expanded: expanded
+install-expanded: build-expanded
 	install -Dm755 expanded/target/release/budslinkd $(BINDIR)/budslinkd
 	install -Dm755 expanded/ui/budslinkd-prefs $(BINDIR)/budslinkd-prefs
-	$(MAKE) _install-service
+	install -Dm644 expanded/ui/io.github.maniacx.BudsLinkPrefs.desktop $(DATADIR)/applications/io.github.maniacx.BudsLinkPrefs.desktop
+	update-desktop-database $(DATADIR)/applications 2>/dev/null || true
 
-install-extension:
-	python3 extension/apply.py
+pack-extension:
+	rm -rf dist && mkdir -p dist
+	gnome-extensions pack --force --out-dir=dist \
+		--extra-source=lib \
+		--extra-source=icons \
+		--extra-source=ui \
+		--extra-source=preferences \
+		--extra-source=locale \
+		--schema=schemas/org.gnome.shell.extensions.Bluetooth-Battery-Meter.gschema.xml \
+		extension
+	cp dist/$(EXT_UUID).shell-extension.zip dist/budslinkd-gnome-extension.shell-extension.zip
 
-_install-service:
-	mkdir -p $(DBUS_DIR) $(APPS_DIR)
-	printf '[D-BUS Service]\nName=io.github.maniacx.BudsLink\nExec=%s/budslinkd\n' "$(BINDIR)" > $(DBUS_DIR)/io.github.maniacx.BudsLink.service
-	printf '[Desktop Entry]\nName=BudsLink\nComment=Bluetooth earbud battery, ANC, and codec controls\nIcon=bluetooth-active\nExec=%s/budslinkd --daemon\nType=Application\nDBusActivatable=true\nCategories=Audio;Utility;\n' "$(BINDIR)" > $(APPS_DIR)/io.github.maniacx.BudsLink.desktop
+install-extension: pack-extension
+	gnome-extensions install --force dist/$(EXT_UUID).shell-extension.zip
+	gnome-extensions enable $(EXT_UUID) 2>/dev/null || true
+	@if [ -d "$(EXT_DIR)/schemas" ]; then \
+		dconf write /org/gnome/shell/extensions/Bluetooth-Battery-Meter/popup-in-quick-settings true; \
+		dconf write /org/gnome/shell/extensions/Bluetooth-Battery-Meter/indicator-type 0; \
+		dconf write /org/gnome/shell/extensions/Bluetooth-Battery-Meter/enable-companion true; \
+		dconf write /org/gnome/shell/extensions/Bluetooth-Battery-Meter/enable-battery-level-text true; \
+		dconf write /org/gnome/shell/extensions/Bluetooth-Battery-Meter/swap-icon-text true; \
+		dconf write /org/gnome/shell/extensions/Bluetooth-Battery-Meter/circle-widget-color 0; \
+		dconf write /org/gnome/shell/extensions/Bluetooth-Battery-Meter/hide-budslink-background-apps true; \
+	fi
 
-uninstall:
-	rm -f $(BINDIR)/budslinkd $(BINDIR)/budslinkd-prefs
-	rm -f $(DBUS_DIR)/io.github.maniacx.BudsLink.service
-	rm -f $(APPS_DIR)/io.github.maniacx.BudsLink.desktop
+install: install-expanded install-extension
+
+dist: all pack-extension
+	tar -czf dist/budslinkd-ultralight-x86_64.tar.gz -C ultralight/target/release budslinkd
+	mkdir -p dist/expanded-stage/bin dist/expanded-stage/share/applications
+	cp expanded/target/release/budslinkd dist/expanded-stage/bin/
+	cp expanded/ui/budslinkd-prefs dist/expanded-stage/bin/
+	cp expanded/ui/io.github.maniacx.BudsLinkPrefs.desktop dist/expanded-stage/share/applications/
+	tar -czf dist/budslinkd-expanded-x86_64.tar.gz -C dist/expanded-stage .
+	rm -rf dist/expanded-stage
 
 clean:
-	rm -rf ultralight/target expanded/target
+	cd ultralight && cargo clean
+	cd expanded && cargo clean
+	rm -rf dist

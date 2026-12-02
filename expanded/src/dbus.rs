@@ -20,6 +20,9 @@ pub enum ControlCmd {
     UiAction(String, i32),
     SetControl(String, i32),
     SetCodec(String),
+    SetCustomEq([f64; 3]),
+    SetDualDevice(String, bool),
+    SetGesture(u8, u8, u8, u8),
 }
 
 pub type ControlSender = mpsc::UnboundedSender<ControlCmd>;
@@ -117,17 +120,15 @@ impl DeviceHandle {
             .unwrap_or(bluez_path.trim_start_matches('/'));
         let dbus_path = format!("{DEVICE_PATH_PREFIX}{suffix}");
 
-        let mut exp = expanded;
-        exp.path = dbus_path.clone();
-        exp.alias = alias.clone();
-
-        let snapshot = Arc::new(RwLock::new(DeviceSnapshot {
+        let mut snap = DeviceSnapshot {
             alias,
             config,
             state,
-            expanded: exp,
+            expanded,
             cmd_tx,
-        }));
+        };
+        sync_header_fields(&dbus_path, &mut snap);
+        let snapshot = Arc::new(RwLock::new(snap));
 
         let iface = DeviceDbus::new(snapshot.clone());
         session_bus.object_server().at(dbus_path.as_str(), iface).await?;
@@ -158,6 +159,7 @@ impl DeviceHandle {
         {
             let mut snap = self.snapshot.write().await;
             snap.config = config;
+            sync_header_fields(&self.dbus_path, &mut snap);
         }
         if let Ok(iface_ref) = self
             .session_bus
@@ -177,6 +179,7 @@ impl DeviceHandle {
         {
             let mut snap = self.snapshot.write().await;
             snap.state = state;
+            sync_header_fields(&self.dbus_path, &mut snap);
         }
         if let Ok(iface_ref) = self
             .session_bus
@@ -190,6 +193,9 @@ impl DeviceHandle {
                 .state_changed(iface_ref.signal_emitter())
                 .await;
         }
+        if let Ok(emitter) = SignalEmitter::new(&self.session_bus, MANAGER_PATH) {
+            let _ = ExpandedDbus::expanded_changed(&emitter, &self.dbus_path).await;
+        }
     }
 
     pub async fn emit_expanded(&self, mut expanded: ExpandedInfo) {
@@ -198,6 +204,7 @@ impl DeviceHandle {
             expanded.path = self.dbus_path.clone();
             expanded.alias = snap.alias.clone();
             snap.expanded = expanded;
+            sync_header_fields(&self.dbus_path, &mut snap);
         }
         if let Ok(emitter) = SignalEmitter::new(&self.session_bus, MANAGER_PATH) {
             let _ = ExpandedDbus::expanded_changed(&emitter, &self.dbus_path).await;
@@ -339,6 +346,56 @@ impl ExpandedDbus {
         }
     }
 
+    async fn set_custom_eq(&self, device_path: &str, bass: f64, mid: f64, treble: f64) {
+        let snaps = self.state.snapshots.lock().await;
+        if let Some(snap) = snaps.get(device_path) {
+            let s = snap.read().await;
+            let _ = s.cmd_tx.send(ControlCmd::SetCustomEq([bass, mid, treble]));
+        }
+    }
+
+    async fn set_dual_device(&self, device_path: &str, mac: &str, connect: bool) {
+        let snaps = self.state.snapshots.lock().await;
+        if let Some(snap) = snaps.get(device_path) {
+            let s = snap.read().await;
+            let _ = s
+                .cmd_tx
+                .send(ControlCmd::SetDualDevice(mac.to_string(), connect));
+        }
+    }
+
+    async fn set_gesture(
+        &self,
+        device_path: &str,
+        device: u8,
+        button_id: u8,
+        gtype: u8,
+        action: u8,
+    ) {
+        let snaps = self.state.snapshots.lock().await;
+        if let Some(snap) = snaps.get(device_path) {
+            let s = snap.read().await;
+            let _ = s
+                .cmd_tx
+                .send(ControlCmd::SetGesture(device, button_id, gtype, action));
+        }
+    }
+
     #[zbus(signal)]
     async fn expanded_changed(emitter: &SignalEmitter<'_>, device_path: &str) -> zbus::Result<()>;
+}
+
+fn sync_header_fields(dbus_path: &str, snap: &mut DeviceSnapshot) {
+    snap.expanded.path = dbus_path.to_string();
+    snap.expanded.alias = snap.alias.clone();
+    snap.expanded.mac = crate::protocol::mac_from_bluez_path(dbus_path);
+    snap.expanded.icon = snap.config.common_icon.clone();
+    snap.expanded.case_icon = snap.config.battery3_icon.clone().unwrap_or_default();
+    snap.expanded.dual_battery = snap.config.battery2_icon.is_some();
+    snap.expanded.battery1 = snap.state.battery1_level;
+    snap.expanded.battery1_status = snap.state.battery1_status.clone();
+    snap.expanded.battery2 = snap.state.battery2_level;
+    snap.expanded.battery2_status = snap.state.battery2_status.clone();
+    snap.expanded.battery3 = snap.state.battery3_level;
+    snap.expanded.battery3_status = snap.state.battery3_status.clone();
 }

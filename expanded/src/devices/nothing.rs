@@ -10,7 +10,7 @@ use crate::bluez::{BluezDeviceInfo, ProfileManager};
 use crate::dbus::{ControlCmd, DeviceHandle, ManagerState};
 use crate::protocol::{
     compute_dual_battery, query_audio_codec, set_audio_profile, AudioCodecInfo, DeviceConfig,
-    DeviceState, ExpandedInfo,
+    DeviceState, DualConnDevice, ExpandedInfo, GestureActionOption, GestureSlot,
 };
 
 pub const NOTHING_UUID: &str = "aeac4a03-dff5-498f-843a-34487cf133eb";
@@ -43,6 +43,18 @@ const EQ_NTFY: u16 = 0x401F;
 const LISTENING_MODE_GET: u16 = 0xC050;
 const LISTENING_MODE_SET: u16 = 0xF01D;
 const LISTENING_MODE_NTFY: u16 = 0x4050;
+const CUSTOM_EQ_GET: u16 = 0xC044;
+const CUSTOM_EQ_SET: u16 = 0xF041;
+const CUSTOM_EQ_NTFY: u16 = 0x4044;
+const EAR_FIT_TEST_SET: u16 = 0xF014;
+const EAR_FIT_TEST_NTFY: u16 = 0xE00D;
+const GESTURES_GET: u16 = 0xC018;
+const GESTURES_SET: u16 = 0xF003;
+const GESTURES_NTFY: u16 = 0x4018;
+const DUAL_CONNECTION_DEVICES_GET: u16 = 0xC028;
+const DUAL_CONNECTION_DEVICES_SET: u16 = 0xF01B;
+const DUAL_CONNECTION_DEVICES_RET: u16 = 0x4028;
+const DUAL_CONNECTION_DEVICES_NTFY: u16 = 0xE00E;
 const ENHANCED_BASS_GET: u16 = 0xC04E;
 const ENHANCED_BASS_SET: u16 = 0xF051;
 const ENHANCED_BASS_RET: u16 = 0x404E;
@@ -117,6 +129,16 @@ enum NcType {
 }
 
 #[derive(Clone, Copy)]
+enum GestureKind {
+    BudsStd,
+    Ear1,
+    CmfPro2,
+    Ear3a,
+    Headphone,
+    Neckband,
+}
+
+#[derive(Clone, Copy)]
 struct NothingModel {
     id: &'static str,
     name_suffix: &'static str,
@@ -125,38 +147,41 @@ struct NothingModel {
     case_icon: Option<&'static str>,
     nc: NcType,
     eq_listening_mode: bool,
+    custom_eq: bool,
     bass_max: i32,
     spatial: bool,
     low_latency: bool,
     in_ear: bool,
+    fit_test: bool,
     dual_conn: bool,
     ring: bool,
     ring_legacy: bool,
+    gesture_kind: GestureKind,
 }
 
 const MODELS: &[NothingModel] = &[
-    NothingModel { id: "B179", name_suffix: "CMF Buds 2", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: false, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B184", name_suffix: "CMF Buds 2 Plus", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B185", name_suffix: "CMF Buds 2a", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Simple4, eq_listening_mode: true, bass_max: 5, spatial: false, low_latency: true, in_ear: false, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B172", name_suffix: "CMF Buds Pro 2", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B187", name_suffix: "CMF Buds Pro 2", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B163", name_suffix: "Buds Pro", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-round"), nc: NcType::Std3, eq_listening_mode: false, bass_max: 5, spatial: false, low_latency: true, in_ear: true, dual_conn: false, ring: true, ring_legacy: false },
-    NothingModel { id: "B168", name_suffix: "CMF Buds", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Simple4, eq_listening_mode: false, bass_max: 5, spatial: false, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B193", name_suffix: "CMF Buds Neo", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Simple4, eq_listening_mode: true, bass_max: 5, spatial: false, low_latency: true, in_ear: false, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B175", name_suffix: "CMF Headphone Pro", dual_battery: false, icon: "headphone1", case_icon: None, nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B164", name_suffix: "Neckband Pro", dual_battery: false, icon: "earbuds-neckband", case_icon: None, nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: false, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B171", name_suffix: "Nothing Ear", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: false, bass_max: 5, spatial: false, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B181", name_suffix: "Nothing ear (1)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Ear1, eq_listening_mode: false, bass_max: 0, spatial: false, low_latency: true, in_ear: true, dual_conn: false, ring: true, ring_legacy: true },
-    NothingModel { id: "B155", name_suffix: "Ear (2)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: false, bass_max: 0, spatial: false, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B173", name_suffix: "Nothing Ear (3)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B190", name_suffix: "Nothing Ear (3a)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B162", name_suffix: "Nothing Ear (a)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: false, bass_max: 5, spatial: false, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B183", name_suffix: "Nothing Ear (a)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: false, bass_max: 5, spatial: false, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B174", name_suffix: "Nothing Ear (open)", dual_battery: true, icon: "earbuds-wingtip2", case_icon: Some("case-oval"), nc: NcType::None, eq_listening_mode: false, bass_max: 5, spatial: false, low_latency: true, in_ear: false, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B157", name_suffix: "Ear (Stick)", dual_battery: true, icon: "earbuds-stem2", case_icon: Some("case-oval-short"), nc: NcType::EarStick, eq_listening_mode: false, bass_max: 0, spatial: false, low_latency: true, in_ear: true, dual_conn: false, ring: true, ring_legacy: false },
-    NothingModel { id: "B170", name_suffix: "Nothing Headphone (1)", dual_battery: false, icon: "headphone1", case_icon: None, nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B186", name_suffix: "Nothing Headphone (a)", dual_battery: false, icon: "headphone1", case_icon: None, nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
-    NothingModel { id: "B198", name_suffix: "Nothing Headphone (a)", dual_battery: false, icon: "headphone1", case_icon: None, nc: NcType::Std4, eq_listening_mode: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, dual_conn: true, ring: true, ring_legacy: false },
+    NothingModel { id: "B179", name_suffix: "CMF Buds 2", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: false, fit_test: true, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B184", name_suffix: "CMF Buds 2 Plus", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, fit_test: true, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B185", name_suffix: "CMF Buds 2a", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Simple4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: false, low_latency: true, in_ear: false, fit_test: false, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B172", name_suffix: "CMF Buds Pro 2", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, fit_test: true, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::CmfPro2 },
+    NothingModel { id: "B187", name_suffix: "CMF Buds Pro 2", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, fit_test: true, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::CmfPro2 },
+    NothingModel { id: "B163", name_suffix: "Buds Pro", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-round"), nc: NcType::Std3, eq_listening_mode: false, custom_eq: true, bass_max: 5, spatial: false, low_latency: true, in_ear: true, fit_test: false, dual_conn: false, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B168", name_suffix: "CMF Buds", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Simple4, eq_listening_mode: false, custom_eq: true, bass_max: 5, spatial: false, low_latency: true, in_ear: true, fit_test: false, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B193", name_suffix: "CMF Buds Neo", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Simple4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: false, low_latency: true, in_ear: false, fit_test: false, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B175", name_suffix: "CMF Headphone Pro", dual_battery: false, icon: "headphone1", case_icon: None, nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, fit_test: false, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::Headphone },
+    NothingModel { id: "B164", name_suffix: "Neckband Pro", dual_battery: false, icon: "earbuds-neckband", case_icon: None, nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: false, fit_test: false, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::Neckband },
+    NothingModel { id: "B171", name_suffix: "Nothing Ear", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: false, custom_eq: true, bass_max: 5, spatial: false, low_latency: true, in_ear: true, fit_test: true, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B181", name_suffix: "Nothing ear (1)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Ear1, eq_listening_mode: false, custom_eq: false, bass_max: 0, spatial: false, low_latency: true, in_ear: true, fit_test: false, dual_conn: false, ring: true, ring_legacy: true, gesture_kind: GestureKind::Ear1 },
+    NothingModel { id: "B155", name_suffix: "Ear (2)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: false, custom_eq: true, bass_max: 0, spatial: false, low_latency: true, in_ear: true, fit_test: true, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B173", name_suffix: "Nothing Ear (3)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, fit_test: true, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B190", name_suffix: "Nothing Ear (3a)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, fit_test: true, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::Ear3a },
+    NothingModel { id: "B162", name_suffix: "Nothing Ear (a)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: false, custom_eq: true, bass_max: 5, spatial: false, low_latency: true, in_ear: true, fit_test: true, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B183", name_suffix: "Nothing Ear (a)", dual_battery: true, icon: "earbuds-stem", case_icon: Some("case-square"), nc: NcType::Std4, eq_listening_mode: false, custom_eq: true, bass_max: 5, spatial: false, low_latency: true, in_ear: true, fit_test: true, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B174", name_suffix: "Nothing Ear (open)", dual_battery: true, icon: "earbuds-wingtip2", case_icon: Some("case-oval"), nc: NcType::None, eq_listening_mode: false, custom_eq: true, bass_max: 5, spatial: false, low_latency: true, in_ear: false, fit_test: false, dual_conn: true, ring: false, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B157", name_suffix: "Ear (Stick)", dual_battery: true, icon: "earbuds-stem2", case_icon: Some("case-oval-short"), nc: NcType::EarStick, eq_listening_mode: false, custom_eq: true, bass_max: 0, spatial: false, low_latency: true, in_ear: true, fit_test: false, dual_conn: false, ring: true, ring_legacy: false, gesture_kind: GestureKind::BudsStd },
+    NothingModel { id: "B170", name_suffix: "Nothing Headphone (1)", dual_battery: false, icon: "headphone1", case_icon: None, nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, fit_test: false, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::Headphone },
+    NothingModel { id: "B186", name_suffix: "Nothing Headphone (a)", dual_battery: false, icon: "headphone1", case_icon: None, nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, fit_test: false, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::Headphone },
+    NothingModel { id: "B198", name_suffix: "Nothing Headphone (a)", dual_battery: false, icon: "headphone1", case_icon: None, nc: NcType::Std4, eq_listening_mode: true, custom_eq: true, bass_max: 5, spatial: true, low_latency: true, in_ear: true, fit_test: false, dual_conn: true, ring: true, ring_legacy: false, gesture_kind: GestureKind::Headphone },
 ];
 
 const EQ_LISTENING_PRESETS: &[(&str, u8)] = &[
@@ -166,13 +191,15 @@ const EQ_LISTENING_PRESETS: &[(&str, u8)] = &[
     ("Pop", 0x03),
     ("Enhance Vocals", 0x04),
     ("Classical", 0x05),
+    ("Custom", 0x06),
 ];
 
 const EQ_STANDARD_PRESETS: &[(&str, u8)] = &[
     ("Balanced", 0x00),
-    ("More Bass", 0x01),
+    ("Voice", 0x01),
     ("More Treble", 0x02),
-    ("Voice", 0x03),
+    ("More Bass", 0x03),
+    ("Custom", 0x05),
 ];
 
 fn find_model_by_id(id: &str) -> Option<&'static NothingModel> {
@@ -216,6 +243,7 @@ pub async fn run_nothing_device(
     let mut codec_info: Option<AudioCodecInfo> = query_audio_codec(&dev.path).await;
     let mut toggle1_bytes: Vec<(u8, bool)> = Vec::new();
     let mut radio_bytes: Vec<u8> = Vec::new();
+    let mut dual_list_requests: u8 = 0;
 
     tx_queue.push_back(TxItem { ptype: PROTOCOL_GET, payload: vec![] });
     tx_queue.push_back(TxItem { ptype: PROTOCOL_SET, payload: vec![] });
@@ -349,10 +377,13 @@ pub async fn run_nothing_device(
                             match key.as_str() {
                                 "eq-preset" => {
                                     let presets = if m.eq_listening_mode { EQ_LISTENING_PRESETS } else { EQ_STANDARD_PRESETS };
-                                    if let Some(&(_, byte)) = presets.get(value.max(0) as usize) {
+                                    if let Some(&(name, byte)) = presets.get(value.max(0) as usize) {
                                         let ptype = if m.eq_listening_mode { LISTENING_MODE_SET } else { EQ_SET };
                                         expanded.eq_preset = value;
                                         tx_queue.push_back(TxItem { ptype, payload: vec![byte, 0x00] });
+                                        if name == "Custom" && m.custom_eq {
+                                            tx_queue.push_back(TxItem { ptype: CUSTOM_EQ_GET, payload: vec![] });
+                                        }
                                     }
                                 }
                                 "bass-enable" => {
@@ -377,9 +408,25 @@ pub async fn run_nothing_device(
                                     expanded.in_ear = value != 0;
                                     tx_queue.push_back(TxItem { ptype: IN_EAR_SET, payload: vec![0x01, 0x01, if expanded.in_ear { 0x01 } else { 0x00 }] });
                                 }
+                                "fit-test" => {
+                                    if m.fit_test {
+                                        let start = value != 0;
+                                        expanded.fit_test_state = if start { "running" } else { "idle" }.into();
+                                        expanded.fit_test_result = [0, 0];
+                                        tx_queue.push_back(TxItem {
+                                            ptype: EAR_FIT_TEST_SET,
+                                            payload: vec![if start { 0x01 } else { 0x00 }],
+                                        });
+                                    }
+                                }
                                 "dual-conn" => {
                                     expanded.dual_conn = value != 0;
                                     tx_queue.push_back(TxItem { ptype: DUAL_CONNECTION_SET, payload: vec![if expanded.dual_conn { 0x01 } else { 0x00 }] });
+                                    if expanded.dual_conn {
+                                        expanded.dual_devices.clear();
+                                        dual_list_requests = 0;
+                                        tx_queue.push_back(TxItem { ptype: DUAL_CONNECTION_DEVICES_GET, payload: vec![0] });
+                                    }
                                 }
                                 "ring-left" => {
                                     expanded.ring_left = value != 0;
@@ -420,6 +467,41 @@ pub async fn run_nothing_device(
                                     }
                                 }
                             }
+                        }
+                    }
+                    ControlCmd::SetCustomEq([bass, mid, treble]) => {
+                        if model.map(|m| m.custom_eq).unwrap_or(false) {
+                            let b = bass.clamp(-6.0, 6.0) as f32;
+                            let m_v = mid.clamp(-6.0, 6.0) as f32;
+                            let t = treble.clamp(-6.0, 6.0) as f32;
+                            expanded.custom_eq = [b, m_v, t];
+                            let payload = build_custom_eq_payload([b, m_v, t]);
+                            tx_queue.push_back(TxItem { ptype: CUSTOM_EQ_SET, payload });
+                            if let Some(h) = &handle {
+                                h.emit_expanded(expanded.clone()).await;
+                            }
+                        }
+                    }
+                    ControlCmd::SetDualDevice(mac, connect) => {
+                        if let Some(mac_bytes) = parse_mac_hex(&mac) {
+                            let mut payload = Vec::with_capacity(7);
+                            payload.push(if connect { 0x01 } else { 0x00 });
+                            payload.extend_from_slice(&mac_bytes);
+                            tx_queue.push_back(TxItem { ptype: DUAL_CONNECTION_DEVICES_SET, payload });
+                        }
+                    }
+                    ControlCmd::SetGesture(device, button_id, gtype, action) => {
+                        for slot in &mut expanded.gestures {
+                            if slot.device == device && slot.gtype == gtype {
+                                slot.action = action;
+                            }
+                        }
+                        tx_queue.push_back(TxItem {
+                            ptype: GESTURES_SET,
+                            payload: vec![0x01, device, button_id, gtype, action],
+                        });
+                        if let Some(h) = &handle {
+                            h.emit_expanded(expanded.clone()).await;
                         }
                     }
                 }
@@ -519,10 +601,90 @@ pub async fn run_nothing_device(
                                     let presets = if m.eq_listening_mode { EQ_LISTENING_PRESETS } else { EQ_STANDARD_PRESETS };
                                     if let Some(pos) = presets.iter().position(|&(_, b)| b == payload[0]) {
                                         expanded.eq_preset = pos as i32;
+                                        if presets[pos].0 == "Custom" && m.custom_eq {
+                                            tx_queue.push_back(TxItem { ptype: CUSTOM_EQ_GET, payload: vec![] });
+                                        }
                                         if let Some(h) = &handle {
                                             h.emit_expanded(expanded.clone()).await;
                                         }
                                     }
+                                }
+                            }
+                        }
+                        CUSTOM_EQ_NTFY => {
+                            if let Some(vals) = parse_custom_eq(&payload) {
+                                expanded.custom_eq = vals;
+                                if let Some(h) = &handle {
+                                    h.emit_expanded(expanded.clone()).await;
+                                }
+                            }
+                        }
+                        EAR_FIT_TEST_NTFY => {
+                            if payload.len() >= 2 {
+                                let map_res = |v: u8| match v {
+                                    0 => 1,
+                                    1 => 2,
+                                    _ => 3,
+                                };
+                                expanded.fit_test_state = "done".into();
+                                expanded.fit_test_result = [map_res(payload[0]), map_res(payload[1])];
+                                if let Some(h) = &handle {
+                                    h.emit_expanded(expanded.clone()).await;
+                                }
+                            }
+                        }
+                        GESTURES_NTFY => {
+                            if parse_gestures(&payload, &mut expanded.gestures) {
+                                if let Some(h) = &handle {
+                                    h.emit_expanded(expanded.clone()).await;
+                                }
+                            }
+                        }
+                        DUAL_CONNECTION_RET | DUAL_CONNECTION_NTFY => {
+                            if !payload.is_empty() {
+                                expanded.dual_conn = payload[0] == 0x01;
+                                if expanded.dual_conn && expanded.dual_devices.is_empty() {
+                                    dual_list_requests = 0;
+                                    tx_queue.push_back(TxItem { ptype: DUAL_CONNECTION_DEVICES_GET, payload: vec![0] });
+                                }
+                                if let Some(h) = &handle {
+                                    h.emit_expanded(expanded.clone()).await;
+                                }
+                            }
+                        }
+                        DUAL_CONNECTION_DEVICES_RET => {
+                            let added = parse_dual_devices(&payload, &mut expanded.dual_devices);
+                            if added && dual_list_requests < 20 {
+                                dual_list_requests += 1;
+                                tx_queue.push_back(TxItem {
+                                    ptype: DUAL_CONNECTION_DEVICES_GET,
+                                    payload: vec![expanded.dual_devices.len() as u8],
+                                });
+                            }
+                            if let Some(h) = &handle {
+                                h.emit_expanded(expanded.clone()).await;
+                            }
+                        }
+                        DUAL_CONNECTION_DEVICES_NTFY => {
+                            if payload.len() >= 7 {
+                                let connected = payload[0] == 0x01;
+                                let mac = format_mac_hex(&payload[1..7]);
+                                let need_update = payload.get(7).copied().unwrap_or(0) == 0x01;
+                                if let (false, Some(dev_entry)) = (
+                                    need_update,
+                                    expanded.dual_devices.iter_mut().find(|d| d.mac == mac),
+                                ) {
+                                    dev_entry.connected = connected;
+                                } else {
+                                    expanded.dual_devices.clear();
+                                    dual_list_requests = 0;
+                                    tx_queue.push_back(TxItem {
+                                        ptype: DUAL_CONNECTION_DEVICES_GET,
+                                        payload: vec![0],
+                                    });
+                                }
+                                if let Some(h) = &handle {
+                                    h.emit_expanded(expanded.clone()).await;
                                 }
                             }
                         }
@@ -554,14 +716,6 @@ pub async fn run_nothing_device(
                         IN_EAR_NTFY => {
                             if payload.len() >= 3 {
                                 expanded.in_ear = payload[2] == 0x01;
-                                if let Some(h) = &handle {
-                                    h.emit_expanded(expanded.clone()).await;
-                                }
-                            }
-                        }
-                        DUAL_CONNECTION_RET | DUAL_CONNECTION_NTFY => {
-                            if !payload.is_empty() {
-                                expanded.dual_conn = payload[0] == 0x01;
                                 if let Some(h) = &handle {
                                     h.emit_expanded(expanded.clone()).await;
                                 }
@@ -649,13 +803,19 @@ fn init_model_session(
     } else {
         EQ_STANDARD_PRESETS.iter().map(|(n, _)| (*n).into()).collect()
     };
+    expanded.supports_custom_eq = m.custom_eq;
     expanded.supports_bass = m.bass_max > 0;
     expanded.bass_max = m.bass_max;
     expanded.supports_spatial = m.spatial;
     expanded.supports_low_latency = m.low_latency;
     expanded.supports_in_ear = m.in_ear;
+    expanded.supports_fit_test = m.fit_test;
+    expanded.fit_test_state = "idle".into();
     expanded.supports_dual_conn = m.dual_conn;
     expanded.supports_ring = m.ring;
+    expanded.dual_ring = !m.ring_legacy && m.dual_battery;
+    expanded.gestures = default_gesture_slots(m.gesture_kind);
+    expanded.supports_gestures = !expanded.gestures.is_empty();
 
     toggle1_bytes.clear();
     radio_bytes.clear();
@@ -738,6 +898,9 @@ fn init_model_session(
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0);
     tx_queue.push_back(TxItem { ptype: UTC_TIME_SET, payload: secs.to_be_bytes().to_vec() });
     tx_queue.push_back(TxItem { ptype: if m.eq_listening_mode { LISTENING_MODE_GET } else { EQ_GET }, payload: vec![] });
+    if m.custom_eq {
+        tx_queue.push_back(TxItem { ptype: CUSTOM_EQ_GET, payload: vec![] });
+    }
     if m.bass_max > 0 {
         tx_queue.push_back(TxItem { ptype: ENHANCED_BASS_GET, payload: vec![] });
     }
@@ -752,7 +915,9 @@ fn init_model_session(
     }
     if m.dual_conn {
         tx_queue.push_back(TxItem { ptype: DUAL_CONNECTION_GET, payload: vec![] });
+        tx_queue.push_back(TxItem { ptype: DUAL_CONNECTION_DEVICES_GET, payload: vec![0] });
     }
+    tx_queue.push_back(TxItem { ptype: GESTURES_GET, payload: vec![] });
     if !matches!(m.nc, NcType::None) {
         tx_queue.push_back(TxItem { ptype: ANC_CONFIGURATION_GET, payload: vec![] });
         tx_queue.push_back(TxItem { ptype: ANC_GET, payload: vec![] });
@@ -825,5 +990,265 @@ fn update_anc_state(
     if let Some(t_idx) = toggle1_bytes.iter().position(|&(b, has_lvl)| !has_lvl && b == mode_byte) {
         state.toggle1_state = (t_idx + 1) as i32;
         state.options_box_visible = 0;
+    }
+}
+
+fn decode_eq_float(bytes: &[u8]) -> f32 {
+    if bytes.len() < 4 {
+        return 0.0;
+    }
+    let mut arr = [bytes[3], bytes[2], bytes[1], bytes[0]];
+    if arr[0] == 0 && arr[1] == 0 && arr[2] == 0 && (arr[3] & 0x80) != 0 {
+        arr[3] &= 0x7F;
+        return -f32::from_be_bytes(arr);
+    }
+    f32::from_be_bytes(arr)
+}
+
+fn encode_eq_float(value: f32, total: bool) -> [u8; 4] {
+    if total && value >= 0.0 {
+        return [0x00, 0x00, 0x00, 0x80];
+    }
+    let mut bytes = value.to_be_bytes();
+    if value != 0.0 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0 {
+        bytes[3] |= 0x80;
+    }
+    [bytes[3], bytes[2], bytes[1], bytes[0]]
+}
+
+fn parse_custom_eq(payload: &[u8]) -> Option<[f32; 3]> {
+    if payload.len() < 45 {
+        return None;
+    }
+    let mid = decode_eq_float(&payload[6..10]).clamp(-6.0, 6.0);
+    let treble = decode_eq_float(&payload[19..23]).clamp(-6.0, 6.0);
+    let bass = decode_eq_float(&payload[32..36]).clamp(-6.0, 6.0);
+    Some([bass, mid, treble])
+}
+
+fn build_custom_eq_payload(vals: [f32; 3]) -> Vec<u8> {
+    let mut payload = vec![
+        0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x75, 0x44,
+        0xc3, 0xf5, 0x28, 0x3f, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x5a, 0x45, 0x00,
+        0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x43, 0xcd, 0xcc,
+        0x4c, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    let [bass, mid, treble] = vals;
+    let ordered = [mid, treble, bass];
+    let highest = ordered.iter().fold(0.0f32, |acc, v| acc.max(v.abs()));
+    let total = encode_eq_float(-highest, true);
+    payload[1..5].copy_from_slice(&total);
+    for (i, &val) in ordered.iter().enumerate() {
+        let off = 6 + i * 13;
+        let enc = encode_eq_float(val, false);
+        payload[off..off + 4].copy_from_slice(&enc);
+    }
+    payload
+}
+
+fn format_mac_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join("")
+}
+
+fn parse_mac_hex(mac: &str) -> Option<[u8; 6]> {
+    let clean: String = mac.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    if clean.len() != 12 {
+        return None;
+    }
+    let mut out = [0u8; 6];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&clean[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+fn parse_dual_devices(payload: &[u8], out: &mut Vec<DualConnDevice>) -> bool {
+    if payload.len() < 3 {
+        return false;
+    }
+    let mut count = payload[2];
+    let mut idx = 3usize;
+    let mut added = false;
+
+    while idx + 8 <= payload.len() && count > 0 {
+        let connected = (payload[idx] & 0x0F) == 0x01;
+        let mac = format_mac_hex(&payload[idx + 1..idx + 7]);
+        let len_byte = payload[idx + 7];
+        let clipped = (len_byte & 0x80) != 0;
+        let name_len = if clipped { 0x1F } else { (len_byte & 0x7F) as usize };
+        idx += 8;
+        if idx + name_len > payload.len() {
+            break;
+        }
+        let mut name = String::from_utf8_lossy(&payload[idx..idx + name_len])
+            .replace('\u{FFFD}', "");
+        if clipped {
+            name.push_str("...");
+        }
+        idx += name_len;
+        count -= 1;
+
+        if let Some(existing) = out.iter_mut().find(|d| d.mac == mac) {
+            existing.name = name;
+            existing.connected = connected;
+        } else {
+            out.push(DualConnDevice { mac, name, connected });
+            added = true;
+        }
+    }
+    added
+}
+
+fn parse_gestures(payload: &[u8], slots: &mut Vec<GestureSlot>) -> bool {
+    if payload.is_empty() {
+        return false;
+    }
+    let count = payload[0] as usize;
+    let mut offset = 1usize;
+    let mut updated = false;
+
+    for _ in 0..count {
+        if offset + 3 >= payload.len() {
+            break;
+        }
+        let dev = payload[offset];
+        let btn = payload[offset + 1];
+        let gtype = payload[offset + 2];
+        let action = payload[offset + 3];
+        offset += 4;
+
+        if let Some(slot) = slots
+            .iter_mut()
+            .find(|s| s.device == dev && s.gtype == gtype && (s.button_id == btn || s.button_id == 0x01))
+        {
+            slot.button_id = btn;
+            slot.action = action;
+            updated = true;
+        } else {
+            slots.push(GestureSlot {
+                group: match dev {
+                    0x02 => "left",
+                    0x03 => "right",
+                    0x04 => "case-knob",
+                    _ => "single",
+                }
+                .into(),
+                title: format!("Action (type 0x{gtype:02X})"),
+                device: dev,
+                button_id: btn,
+                gtype,
+                action,
+                actions: opts(&[0x02, 0x08, 0x09, 0x0A, 0x0B, 0x12, 0x13, 0x01]),
+                has_nc_cycle: gtype == 0x07,
+            });
+            updated = true;
+        }
+    }
+    updated
+}
+
+fn opt(id: u8) -> GestureActionOption {
+    let label = match id {
+        0x01 => "No Action",
+        0x02 => "Play / Pause",
+        0x08 => "Previous Track",
+        0x09 => "Next Track",
+        0x0A | 0x14 | 0x15 | 0x16 => "Noise Control",
+        0x0B => "Voice Assistant",
+        0x11 => "Toggle Low Latency",
+        0x12 => "Volume Up",
+        0x13 => "Volume Down",
+        0x17 => "Volume Control",
+        0x1B => "Spatial Audio",
+        0x1D => "Mute / Unmute Mic",
+        0x1F => "News Reporter",
+        0x21 => "Essential Space",
+        0x22 => "Equalizer Preset",
+        0x23 => "Ultra Bass",
+        _ => "Custom Action",
+    };
+    GestureActionOption {
+        id,
+        label: label.into(),
+    }
+}
+
+fn opts(ids: &[u8]) -> Vec<GestureActionOption> {
+    ids.iter().map(|&id| opt(id)).collect()
+}
+
+fn make_slot(
+    group: &str,
+    title: &str,
+    device: u8,
+    button_id: u8,
+    gtype: u8,
+    action: u8,
+    action_ids: &[u8],
+) -> GestureSlot {
+    let has_nc_cycle = action_ids.contains(&0x0A);
+    GestureSlot {
+        group: group.into(),
+        title: title.into(),
+        device,
+        button_id,
+        gtype,
+        action,
+        actions: opts(action_ids),
+        has_nc_cycle,
+    }
+}
+
+fn default_gesture_slots(kind: GestureKind) -> Vec<GestureSlot> {
+    let double_acts = &[0x02, 0x08, 0x09, 0x0B, 0x1F, 0x01];
+    let triple_acts = &[0x08, 0x09, 0x0B, 0x1F, 0x01];
+    let hold_acts = &[0x0A, 0x0B, 0x1F, 0x01];
+    let dhold_acts = &[0x12, 0x13, 0x0B, 0x1F, 0x01];
+
+    match kind {
+        GestureKind::Ear1 => vec![
+            make_slot("left", "Triple Tap", 0x02, 0x01, 0x03, 0x08, triple_acts),
+            make_slot("left", "Tap and Hold", 0x02, 0x01, 0x07, 0x0A, hold_acts),
+            make_slot("right", "Triple Tap", 0x03, 0x01, 0x03, 0x09, triple_acts),
+            make_slot("right", "Tap and Hold", 0x03, 0x01, 0x07, 0x0A, hold_acts),
+        ],
+        GestureKind::BudsStd => vec![
+            make_slot("left", "Double Tap", 0x02, 0x01, 0x02, 0x08, double_acts),
+            make_slot("left", "Triple Tap", 0x02, 0x01, 0x03, 0x09, triple_acts),
+            make_slot("left", "Tap and Hold", 0x02, 0x01, 0x07, 0x16, hold_acts),
+            make_slot("left", "Double Tap and Hold", 0x02, 0x01, 0x09, 0x01, dhold_acts),
+            make_slot("right", "Double Tap", 0x03, 0x01, 0x02, 0x09, double_acts),
+            make_slot("right", "Triple Tap", 0x03, 0x01, 0x03, 0x08, triple_acts),
+            make_slot("right", "Tap and Hold", 0x03, 0x01, 0x07, 0x16, hold_acts),
+            make_slot("right", "Double Tap and Hold", 0x03, 0x01, 0x09, 0x01, dhold_acts),
+        ],
+        GestureKind::Ear3a => {
+            let mut s = default_gesture_slots(GestureKind::BudsStd);
+            let both_acts = &[0x1B, 0x0B, 0x01];
+            s.push(make_slot("left", "Pinch Both Buds", 0x02, 0x01, 0x0B, 0x1B, both_acts));
+            s.push(make_slot("right", "Pinch Both Buds", 0x03, 0x01, 0x0B, 0x1B, both_acts));
+            s
+        }
+        GestureKind::CmfPro2 => {
+            let mut s = default_gesture_slots(GestureKind::BudsStd);
+            let case_acts = &[0x02, 0x08, 0x09, 0x0A, 0x11, 0x1D, 0x01];
+            s.push(make_slot("case-knob", "Single Press", 0x04, 0x01, 0x01, 0x02, case_acts));
+            s.push(make_slot("case-knob", "Double Press", 0x04, 0x01, 0x02, 0x09, case_acts));
+            s.push(make_slot("case-knob", "Triple Press", 0x04, 0x01, 0x03, 0x08, case_acts));
+            s.push(make_slot("case-knob", "Press and Hold", 0x04, 0x01, 0x07, 0x01, case_acts));
+            s.push(make_slot("case-knob", "Double Press and Hold", 0x04, 0x01, 0x09, 0x01, case_acts));
+            s.push(make_slot("case-knob", "Rotate", 0x04, 0x01, 0x0A, 0x17, &[0x17, 0x01]));
+            s
+        }
+        GestureKind::Headphone => vec![
+            make_slot("single", "Single Press", 0x06, 0x0A, 0x01, 0x0B, &[0x0B, 0x1B, 0x21, 0x22, 0x23, 0x01]),
+            make_slot("single", "Press and Hold", 0x06, 0x0A, 0x07, 0x0B, &[0x0B, 0x1B, 0x21, 0x22, 0x23, 0x01]),
+            make_slot("roller", "Roller Press and Hold", 0x06, 0x01, 0x07, 0x0A, hold_acts),
+        ],
+        GestureKind::Neckband => vec![
+            make_slot("single", "Double Press", 0x06, 0x01, 0x02, 0x09, double_acts),
+            make_slot("single", "Triple Press", 0x06, 0x01, 0x03, 0x08, triple_acts),
+            make_slot("single", "Press and Hold", 0x06, 0x01, 0x07, 0x0A, hold_acts),
+        ],
     }
 }

@@ -198,15 +198,55 @@ impl Default for DeviceState {
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct DualConnDevice {
+    pub mac: String,
+    pub name: String,
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GestureActionOption {
+    pub id: u8,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GestureSlot {
+    pub group: String,
+    pub title: String,
+    pub device: u8,
+    pub button_id: u8,
+    pub gtype: u8,
+    pub action: u8,
+    pub actions: Vec<GestureActionOption>,
+    pub has_nc_cycle: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct ExpandedInfo {
     pub path: String,
     pub alias: String,
+    pub mac: String,
+    pub icon: String,
+    pub case_icon: String,
+    pub dual_battery: bool,
+    pub battery1: i32,
+    pub battery1_status: String,
+    pub battery2: i32,
+    pub battery2_status: String,
+    pub battery3: i32,
+    pub battery3_status: String,
     pub model: String,
     pub firmware: String,
     pub serial: String,
     pub supports_eq: bool,
     pub eq_presets: Vec<String>,
     pub eq_preset: i32,
+    pub supports_custom_eq: bool,
+    pub custom_eq: [f32; 3],
     pub supports_bass: bool,
     pub bass_enabled: bool,
     pub bass_level: i32,
@@ -217,11 +257,18 @@ pub struct ExpandedInfo {
     pub low_latency: bool,
     pub supports_in_ear: bool,
     pub in_ear: bool,
+    pub supports_fit_test: bool,
+    pub fit_test_state: String,
+    pub fit_test_result: [i32; 2],
     pub supports_dual_conn: bool,
     pub dual_conn: bool,
+    pub dual_devices: Vec<DualConnDevice>,
     pub supports_ring: bool,
+    pub dual_ring: bool,
     pub ring_left: bool,
     pub ring_right: bool,
+    pub supports_gestures: bool,
+    pub gestures: Vec<GestureSlot>,
     pub audio_codecs: Vec<String>,
     pub active_codec: String,
 }

@@ -1,2 +1,5 @@
 target/
 Cargo.lock
+*.shell-extension.zip
+gschemas.compiled
+dist/
